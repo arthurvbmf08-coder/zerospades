@@ -1,0 +1,2048 @@
+diff --git a/Sources/Client/BSpadesGlory.h b/Sources/Client/BSpadesGlory.h
+new file mode 100644
+index 0000000..e21c41c
+--- /dev/null
++++ b/Sources/Client/BSpadesGlory.h
+@@ -0,0 +1,571 @@
++#pragma once
++
++// Glory kills: regras e coreografias. Só lógica, sem depender do jogo.
++//
++// A cena tem um eixo: o chão embaixo da vítima é a origem e o executor chega de
++// "trás" dela nesse eixo. `along` é a distância no eixo (positivo = para longe do
++// executor). Os dois se olham; cada pose está no referencial do próprio corpo
++// (x = direita, y = frente, z = para cima), igual aos emotes.
++
++#include <algorithm>
++#include <cmath>
++
++#include "Emotes.h"
++
++namespace spades {
++	namespace client {
++		namespace glory {
++			using emotes::V;
++			using emotes::Pose;
++
++			const float staggerTime = 15.0F;
++			const float reach = 3.2F;       // distância para executar
++			const float blockRadius = 15.0F; // inimigo visível aqui impede o cambaleio
++			const float longRadius = 20.0F;  // sem inimigo aqui: animação longa
++			const float ownWeaponChance = 0.40F;
++
++			enum Variant {
++				SpadeSplit = 0, // longa: chute, joelhos, machadada que parte ao meio
++				SpadeWaist,     // longa: golpes e um giro que corta na cintura
++				SpadeQuick,     // curta: decapita
++				RifleLong,      // coronhada, derruba, tiro na cabeça
++				RifleQuick,
++				SmgLong,        // perna, braço, cabeça
++				SmgQuick,
++				ShotgunLong,    // cano na barriga, levanta e atira
++				ShotgunQuick,
++				VariantCount
++			};
++
++			enum class Gun { Rifle, Smg, Shotgun };
++			enum class Cut { None, Decapitate, SplitBody, SplitWaist, SplitHead, BurstHead };
++
++			inline bool UsesSpade(int v) { return v <= SpadeQuick; }
++
++			/** `rollOwn` e `rollAlt` em [0, 1). */
++			inline int Pick(Gun gun, bool longOne, float rollOwn, float rollAlt) {
++				if (rollOwn >= ownWeaponChance) {
++					if (!longOne)
++						return SpadeQuick;
++					return rollAlt < 0.5F ? SpadeSplit : SpadeWaist;
++				}
++				switch (gun) {
++					case Gun::Rifle: return longOne ? RifleLong : RifleQuick;
++					case Gun::Smg: return longOne ? SmgLong : SmgQuick;
++					default: return longOne ? ShotgunLong : ShotgunQuick;
++				}
++			}
++
++			inline float Duration(int v) {
++				static const float table[VariantCount] = {5.2F, 4.8F, 1.8F, 4.8F, 1.6F,
++				                                          4.2F, 1.5F, 4.4F, 1.5F};
++				return table[v];
++			}
++
++			/** O golpe final: quando o corte acontece. */
++			inline float FinishTime(int v) {
++				static const float table[VariantCount] = {3.85F, 3.55F, 1.05F, 3.6F, 0.95F,
++				                                          3.1F, 0.9F, 3.15F, 0.85F};
++				return table[v];
++			}
++
++			inline Cut FinishCut(int v) {
++				switch (v) {
++					case SpadeSplit: return Cut::SplitBody;
++					case SpadeWaist: return Cut::SplitWaist;
++					case SpadeQuick: return Cut::Decapitate;
++					case RifleLong:
++					case RifleQuick: return Cut::SplitHead;
++					case SmgLong:
++					case SmgQuick: return Cut::SplitHead;
++					case ShotgunLong: return Cut::SplitWaist;
++					default: return Cut::BurstHead;
++				}
++			}
++
++			enum class Hit { Punch, Chop, Shot };
++			enum class Where { Head, Torso, Arm, Leg };
++			struct Impact {
++				float time;
++				Hit hit;
++				Where where;
++			};
++
++			/** Os golpes antes do final e o final; devolve quantos. */
++			inline int Impacts(int v, Impact out[4]) {
++				int n = 0;
++				const auto add = [&](float t, Hit h, Where w) { out[n++] = {t, h, w}; };
++				switch (v) {
++					case SpadeSplit:
++						add(0.75F, Hit::Punch, Where::Head);
++						add(1.55F, Hit::Punch, Where::Leg);
++						add(FinishTime(v), Hit::Chop, Where::Head);
++						break;
++					case SpadeWaist:
++						add(0.8F, Hit::Chop, Where::Arm);
++						add(1.75F, Hit::Punch, Where::Head);
++						add(FinishTime(v), Hit::Chop, Where::Torso);
++						break;
++					case SpadeQuick: add(FinishTime(v), Hit::Chop, Where::Head); break;
++					case RifleLong:
++						add(0.8F, Hit::Punch, Where::Head);
++						add(1.65F, Hit::Punch, Where::Torso);
++						add(FinishTime(v), Hit::Shot, Where::Head);
++						break;
++					case RifleQuick:
++						add(0.5F, Hit::Punch, Where::Head);
++						add(FinishTime(v), Hit::Shot, Where::Head);
++						break;
++					case SmgLong:
++						add(0.75F, Hit::Shot, Where::Leg);
++						add(1.9F, Hit::Shot, Where::Arm);
++						add(FinishTime(v), Hit::Shot, Where::Head);
++						break;
++					case SmgQuick:
++						add(0.4F, Hit::Punch, Where::Torso);
++						add(FinishTime(v), Hit::Shot, Where::Head);
++						break;
++					case ShotgunLong:
++						add(0.9F, Hit::Punch, Where::Torso);
++						add(FinishTime(v), Hit::Shot, Where::Torso);
++						break;
++					default:
++						add(0.4F, Hit::Punch, Where::Head);
++						add(FinishTime(v), Hit::Shot, Where::Head);
++						break;
++				}
++				return n;
++			}
++
++			/** Um corpo na cena. */
++			struct Actor {
++				Pose pose;
++				float along; // posição no eixo da cena
++				float side;  // para a direita do executor
++			};
++			struct Frame {
++				Actor killer, victim;
++			};
++
++			namespace detail {
++				using emotes::Ease;
++				using emotes::Lerp;
++
++				/** Mistura duas poses inteiras. */
++				inline Pose Mix(const Pose& a, const Pose& b, float k) {
++					Pose p = a;
++					p.hips = Lerp(a.hips, b.hips, k);
++					p.lean = Lerp(a.lean, b.lean, k);
++					p.roll = Lerp(a.roll, b.roll, k);
++					p.twist = Lerp(a.twist, b.twist, k);
++					p.headYaw = Lerp(a.headYaw, b.headYaw, k);
++					p.headPitch = Lerp(a.headPitch, b.headPitch, k);
++					p.headRoll = Lerp(a.headRoll, b.headRoll, k);
++					p.handR = Lerp(a.handR, b.handR, k);
++					p.handL = Lerp(a.handL, b.handL, k);
++					p.elbowR = Lerp(a.elbowR, b.elbowR, k);
++					p.elbowL = Lerp(a.elbowL, b.elbowL, k);
++					p.footR = Lerp(a.footR, b.footR, k);
++					p.footL = Lerp(a.footL, b.footL, k);
++					p.kneeR = Lerp(a.kneeR, b.kneeR, k);
++					p.kneeL = Lerp(a.kneeL, b.kneeL, k);
++					p.gunDir = Lerp(a.gunDir, b.gunDir, k);
++					return p;
++				}
++
++				struct Key {
++					float t;
++					Pose pose;
++					float along, side;
++				};
++
++				/** Interpola a linha do tempo; antes e depois dela, as pontas. */
++				template <int N> Actor Sample(const Key (&keys)[N], float t) {
++					if (t <= keys[0].t)
++						return {keys[0].pose, keys[0].along, keys[0].side};
++					for (int i = 1; i < N; i++) {
++						if (t > keys[i].t)
++							continue;
++						const Key& a = keys[i - 1];
++						const Key& b = keys[i];
++						const float k = Ease(a.t, b.t, t);
++						return {Mix(a.pose, b.pose, k), Lerp(a.along, b.along, k),
++						        Lerp(a.side, b.side, k)};
++					}
++					return {keys[N - 1].pose, keys[N - 1].along, keys[N - 1].side};
++				}
++
++				// ---- poses do executor ----
++				inline Pose Stand() {
++					Pose p = emotes::Neutral();
++					p.handR = {0.35F, 0.6F, -0.6F};
++					p.handL = {-0.25F, 0.65F, -0.55F};
++					p.footR = {0.3F, -0.15F, 0.0F};
++					p.footL = {-0.3F, 0.3F, 0.0F};
++					p.gunDir = {0.0F, 0.75F, 0.65F};
++					return p;
++				}
++				inline Pose Jab() { // soco com a mão esquerda
++					Pose p = Stand();
++					p.handL = {0.0F, 1.18F, 0.08F};
++					p.elbowL = {-1.0F, 0.0F, -0.3F};
++					p.lean = 0.22F;
++					p.twist = -0.35F;
++					p.hips = {0.0F, 0.14F, 1.08F};
++					p.footL = {-0.3F, 0.55F, 0.0F};
++					return p;
++				}
++				inline Pose Kick() {
++					Pose p = Stand();
++					p.footR = {0.2F, 1.05F, 0.75F};
++					p.lean = -0.3F;
++					p.hips = {0.0F, 0.1F, 1.15F};
++					p.handL = {-0.75F, 0.25F, -0.4F};
++					p.handR = {0.7F, -0.1F, -0.5F};
++					return p;
++				}
++				inline Pose RaiseSpade() {
++					Pose p = Stand();
++					p.handR = {0.18F, -0.05F, 0.72F};
++					p.handL = {-0.12F, 0.05F, 0.65F};
++					p.elbowR = {1.0F, 0.2F, 0.2F};
++					p.elbowL = {-1.0F, 0.2F, 0.2F};
++					p.gunDir = {0.0F, -0.65F, 0.75F};
++					p.lean = -0.25F;
++					p.headPitch = -0.2F;
++					return p;
++				}
++				inline Pose Chop() {
++					Pose p = Stand();
++					p.handR = {0.12F, 0.9F, -0.3F};
++					p.handL = {-0.12F, 0.85F, -0.28F};
++					p.gunDir = {0.0F, 0.98F, -0.18F};
++					p.lean = 0.45F;
++					p.hips = {0.0F, 0.1F, 0.88F};
++					p.footL = {-0.32F, 0.55F, 0.0F};
++					p.footR = {0.32F, -0.4F, 0.0F};
++					p.headPitch = -0.35F;
++					return p;
++				}
++				inline Pose SwingBack() {
++					Pose p = Stand();
++					p.handR = {0.95F, -0.2F, -0.05F};
++					p.handL = {0.45F, 0.35F, -0.2F};
++					p.elbowR = {0.6F, -1.0F, -0.2F};
++					p.gunDir = {0.85F, -0.5F, 0.15F};
++					p.twist = 0.75F;
++					return p;
++				}
++				inline Pose SwingThrough() {
++					Pose p = Stand();
++					p.handR = {-0.55F, 0.75F, -0.15F};
++					p.handL = {-0.75F, 0.45F, -0.3F};
++					p.elbowR = {0.4F, 0.4F, -1.0F};
++					p.gunDir = {-0.9F, 0.4F, 0.0F};
++					p.twist = -0.75F;
++					p.lean = 0.2F;
++					return p;
++				}
++				inline Pose Aim() {
++					Pose p = Stand();
++					p.handR = {0.22F, 0.85F, -0.12F};
++					p.handL = {-0.08F, 1.02F, -0.14F};
++					p.gunDir = {-0.03F, 1.0F, 0.0F};
++					p.headPitch = -0.05F;
++					return p;
++				}
++				inline Pose AimDown() {
++					Pose p = Aim();
++					p.handR = {0.2F, 0.7F, -0.55F};
++					p.handL = {-0.08F, 0.88F, -0.68F};
++					p.gunDir = {-0.05F, 0.5F, -0.87F};
++					p.lean = 0.3F;
++					p.headPitch = -0.45F;
++					return p;
++				}
++				inline Pose ButtBack() {
++					Pose p = Stand();
++					p.handR = {0.55F, 0.15F, -0.2F};
++					p.handL = {0.25F, 0.45F, 0.05F};
++					p.gunDir = {0.35F, -0.15F, 0.9F};
++					p.twist = 0.5F;
++					return p;
++				}
++				inline Pose ButtHit() {
++					Pose p = Stand();
++					p.handR = {0.0F, 0.95F, -0.05F};
++					p.handL = {-0.3F, 0.8F, 0.18F};
++					p.gunDir = {-0.75F, 0.05F, 0.65F};
++					p.twist = -0.45F;
++					p.lean = 0.25F;
++					p.hips = {0.0F, 0.18F, 1.1F};
++					p.footL = {-0.3F, 0.6F, 0.0F};
++					return p;
++				}
++
++				// ---- poses da vítima ----
++				inline Pose Dazed() {
++					Pose p = emotes::Neutral();
++					p.hips = {0.0F, 0.0F, 1.1F};
++					p.lean = 0.2F;
++					p.handR = {0.55F, 0.12F, -1.18F};
++					p.handL = {-0.55F, 0.12F, -1.18F};
++					p.elbowR = {0.7F, -1.0F, 0.0F};
++					p.elbowL = {-0.7F, -1.0F, 0.0F};
++					p.headPitch = -0.3F;
++					p.footR = {0.32F, -0.05F, 0.0F};
++					p.footL = {-0.32F, 0.1F, 0.0F};
++					return p;
++				}
++				inline Pose HeadBack() {
++					Pose p = Dazed();
++					p.lean = -0.35F;
++					p.headPitch = 0.75F;
++					p.headRoll = 0.3F;
++					p.twist = 0.25F;
++					p.hips = {0.0F, -0.15F, 1.08F};
++					p.handR = {0.85F, 0.0F, -0.7F};
++					p.handL = {-0.8F, 0.2F, -0.85F};
++					p.footR = {0.35F, -0.4F, 0.0F};
++					return p;
++				}
++				inline Pose Doubled() { // curvada depois de um golpe no corpo
++					Pose p = Dazed();
++					p.lean = 0.85F;
++					p.handR = {0.15F, 0.35F, -0.75F};
++					p.handL = {-0.15F, 0.35F, -0.75F};
++					p.elbowR = {1.0F, -0.4F, -0.2F};
++					p.elbowL = {-1.0F, -0.4F, -0.2F};
++					p.hips = {0.0F, -0.2F, 1.0F};
++					p.headPitch = 0.15F;
++					return p;
++				}
++				inline Pose Knees() {
++					Pose p = Dazed();
++					p.hips = {0.0F, 0.0F, 0.64F};
++					p.lean = 0.05F;
++					p.headPitch = 0.2F;
++					p.footR = {0.3F, -0.6F, 0.08F};
++					p.footL = {-0.3F, -0.55F, 0.08F};
++					return p;
++				}
++				inline Pose Flat() { // de costas no chão
++					Pose p = Dazed();
++					p.hips = {0.0F, -0.35F, 0.26F};
++					p.lean = -1.5F;
++					p.handR = {0.95F, 0.05F, -0.3F};
++					p.handL = {-0.95F, 0.05F, -0.3F};
++					p.elbowR = {1.0F, -0.2F, -0.4F};
++					p.elbowL = {-1.0F, -0.2F, -0.4F};
++					p.footR = {0.35F, 0.7F, 0.08F};
++					p.footL = {-0.35F, 0.55F, 0.08F};
++					p.headPitch = 0.35F;
++					return p;
++				}
++				inline Pose Lifted() { // suspensa pelo cano
++					Pose p = Dazed();
++					p.hips = {0.0F, -0.05F, 1.62F};
++					p.lean = 0.55F;
++					p.footR = {0.3F, -0.35F, 0.45F};
++					p.footL = {-0.3F, -0.25F, 0.5F};
++					p.handR = {0.6F, 0.4F, -0.9F};
++					p.handL = {-0.6F, 0.4F, -0.9F};
++					p.headPitch = -0.2F;
++					return p;
++				}
++			} // namespace detail
++
++			/** A pose de quem está cambaleando, esperando. `legs` = ainda tem as duas. */
++			inline Pose Stagger(float t, float seed, bool legs) {
++				using namespace detail;
++				Pose p = legs ? Dazed() : Knees();
++				const float a = t * 2.1F + seed * 6.28F;
++				const float sway = std::sin(a), slow = std::sin(a * 0.53F + 1.0F);
++				p.hips.x = 0.16F * sway;
++				p.hips.y = 0.09F * slow;
++				p.hips.z += 0.04F * std::sin(a * 2.0F) - 0.04F;
++				p.roll = 0.18F * std::sin(a - 0.5F);
++				p.lean += 0.14F * slow;
++				p.twist = 0.2F * std::sin(a * 0.7F);
++				p.headRoll = 0.35F * std::sin(a - 1.1F);
++				p.headPitch += 0.2F * std::sin(a * 1.7F);
++				p.handR.y += 0.22F * std::sin(a - 0.9F);
++				p.handL.y += 0.22F * std::sin(a + 0.4F);
++				if (legs) {
++					// um passo em falso de vez em quando
++					p.footR.z = 0.16F * std::max(sway - 0.6F, 0.0F);
++					p.footL.z = 0.16F * std::max(-sway - 0.6F, 0.0F);
++				}
++				// a entrada: sai da pose de pé, sem estalo
++				return Mix(emotes::Neutral(), p, Ease(0.0F, 0.35F, t));
++			}
++
++			inline Frame Evaluate(int v, float t) {
++				using namespace detail;
++				using K = Key;
++				Frame f;
++				switch (v) {
++					case SpadeSplit: {
++						const K k[] = {{0.0F, Stand(), -1.5F, 0}, {0.45F, Stand(), -1.3F, 0},
++						               {0.75F, Jab(), -1.15F, 0}, {1.1F, Stand(), -1.4F, 0},
++						               {1.55F, Kick(), -1.35F, 0}, {1.95F, Stand(), -1.45F, 0},
++						               {3.35F, RaiseSpade(), -1.4F, 0}, {3.6F, RaiseSpade(), -1.4F, 0},
++						               {3.85F, Chop(), -1.15F, 0}, {4.5F, Chop(), -1.15F, 0},
++						               {5.2F, Stand(), -1.4F, 0}};
++						const K w[] = {{0.0F, Dazed(), 0, 0}, {0.7F, Dazed(), 0, 0},
++						               {0.95F, HeadBack(), 0.25F, 0}, {1.45F, Dazed(), 0.15F, 0},
++						               {1.7F, Doubled(), 0.25F, 0}, {2.3F, Knees(), 0.1F, 0},
++						               {3.85F, Knees(), 0.1F, 0}, {4.6F, Flat(), 0.45F, 0}};
++						f.killer = Sample(k, t);
++						f.victim = Sample(w, t);
++						break;
++					}
++					case SpadeWaist: {
++						Pose lowBack = SwingBack(), lowThrough = SwingThrough();
++						lowBack.handR.z = lowThrough.handR.z = -0.6F;
++						lowBack.handL.z = lowThrough.handL.z = -0.62F;
++						lowBack.hips.z = lowThrough.hips.z = 0.98F;
++						const K k[] = {{0.0F, Stand(), -1.6F, 0}, {0.5F, SwingBack(), -1.4F, 0},
++						               {0.8F, SwingThrough(), -1.3F, 0}, {1.35F, Stand(), -1.35F, 0},
++						               {1.55F, ButtBack(), -1.35F, 0}, {1.75F, Jab(), -1.1F, 0},
++						               {2.3F, Stand(), -1.6F, 0.3F}, {3.25F, lowBack, -1.5F, 0.2F},
++						               {3.55F, lowThrough, -1.2F, -0.1F},
++						               {4.2F, lowThrough, -1.2F, -0.1F}, {4.8F, Stand(), -1.4F, 0}};
++						const K w[] = {{0.0F, Dazed(), 0, 0}, {0.75F, Dazed(), 0, 0},
++						               {1.0F, Doubled(), 0.2F, -0.15F}, {1.7F, Dazed(), 0.1F, 0},
++						               {1.95F, HeadBack(), 0.35F, 0}, {2.9F, Dazed(), 0.15F, 0},
++						               {3.55F, Dazed(), 0.15F, 0}, {4.3F, Flat(), 0.5F, 0}};
++						f.killer = Sample(k, t);
++						f.victim = Sample(w, t);
++						break;
++					}
++					case SpadeQuick: {
++						const K k[] = {{0.0F, Stand(), -1.5F, 0}, {0.65F, SwingBack(), -1.35F, 0},
++						               {0.85F, SwingBack(), -1.35F, 0}, {1.05F, SwingThrough(), -1.15F, 0},
++						               {1.35F, SwingThrough(), -1.15F, 0}, {1.8F, Stand(), -1.3F, 0}};
++						const K w[] = {{0.0F, Dazed(), 0, 0}, {1.05F, Dazed(), 0, 0},
++						               {1.3F, Knees(), 0.15F, 0}, {1.8F, Flat(), 0.45F, 0}};
++						f.killer = Sample(k, t);
++						f.victim = Sample(w, t);
++						break;
++					}
++					case RifleLong: {
++						const K k[] = {{0.0F, Stand(), -1.6F, 0}, {0.5F, ButtBack(), -1.45F, 0},
++						               {0.8F, ButtHit(), -1.15F, 0}, {1.2F, Stand(), -1.4F, 0},
++						               {1.65F, Kick(), -1.25F, 0}, {2.05F, Stand(), -1.1F, 0},
++						               {2.9F, AimDown(), 0.65F, 0.45F}, {3.6F, AimDown(), 0.65F, 0.45F},
++						               {3.72F, Aim(), 0.55F, 0.45F}, {4.0F, AimDown(), 0.65F, 0.45F},
++						               {4.8F, Stand(), -1.0F, 0.3F}};
++						const K w[] = {{0.0F, Dazed(), 0, 0}, {0.75F, Dazed(), 0, 0},
++						               {1.05F, HeadBack(), 0.3F, 0}, {1.6F, Dazed(), 0.2F, 0},
++						               {2.25F, Flat(), 0.65F, 0}};
++						f.killer = Sample(k, t);
++						f.victim = Sample(w, t);
++						break;
++					}
++					case RifleQuick: {
++						Pose recoil = Aim();
++						recoil.gunDir = {0.0F, 0.85F, 0.5F};
++						recoil.lean = -0.12F;
++						const K k[] = {{0.0F, Stand(), -1.5F, 0}, {0.3F, ButtBack(), -1.35F, 0},
++						               {0.5F, ButtHit(), -1.15F, 0}, {0.85F, Aim(), -1.3F, 0},
++						               {0.95F, Aim(), -1.3F, 0}, {1.05F, recoil, -1.35F, 0},
++						               {1.6F, Stand(), -1.4F, 0}};
++						const K w[] = {{0.0F, Dazed(), 0, 0}, {0.45F, Dazed(), 0, 0},
++						               {0.65F, HeadBack(), 0.25F, 0}, {0.95F, Dazed(), 0.2F, 0},
++						               {1.6F, Flat(), 0.65F, 0}};
++						f.killer = Sample(k, t);
++						f.victim = Sample(w, t);
++						break;
++					}
++					case SmgLong: {
++						Pose low = Aim();
++						low.gunDir = {0.05F, 0.85F, -0.55F};
++						low.handR = {0.22F, 0.8F, -0.35F};
++						Pose recoil = Aim();
++						recoil.gunDir = {0.0F, 0.85F, 0.5F};
++						recoil.lean = -0.1F;
++						const K k[] = {{0.0F, Stand(), -1.9F, 0}, {0.55F, low, -1.8F, 0},
++						               {0.75F, low, -1.8F, 0}, {0.85F, recoil, -1.85F, 0},
++						               {1.6F, Aim(), -1.6F, -0.35F}, {1.9F, Aim(), -1.6F, -0.35F},
++						               {2.0F, recoil, -1.65F, -0.35F}, {2.8F, Aim(), -1.15F, 0},
++						               {3.1F, Aim(), -1.15F, 0}, {3.22F, recoil, -1.25F, 0},
++						               {4.2F, Stand(), -1.4F, 0}};
++						Pose limp = Knees();
++						limp.handR = {0.9F, -0.15F, -0.7F};
++						limp.twist = -0.4F;
++						const K w[] = {{0.0F, Dazed(), 0, 0}, {0.75F, Dazed(), 0, 0},
++						               {1.15F, Knees(), 0, 0}, {1.9F, Knees(), 0, 0},
++						               {2.15F, limp, 0.1F, 0}, {2.8F, Knees(), 0.05F, 0},
++						               {3.1F, Knees(), 0.05F, 0}, {3.35F, Knees(), 0.2F, 0},
++						               {4.2F, Flat(), 0.55F, 0}};
++						// já de joelhos, o tiro só joga a cabeça e o tronco para trás
++						K fall[9];
++						std::copy(w, w + 9, fall);
++						fall[7].pose = Knees();
++						fall[7].pose.headPitch = 0.8F;
++						fall[7].pose.lean = -0.4F;
++						f.killer = Sample(k, t);
++						f.victim = Sample(fall, t);
++						break;
++					}
++					case SmgQuick: {
++						Pose recoil = Aim();
++						recoil.gunDir = {0.0F, 0.85F, 0.5F};
++						const K k[] = {{0.0F, Stand(), -1.5F, 0}, {0.4F, Kick(), -1.35F, 0},
++						               {0.75F, Aim(), -1.4F, 0}, {0.9F, Aim(), -1.4F, 0},
++						               {1.0F, recoil, -1.45F, 0}, {1.5F, Stand(), -1.4F, 0}};
++						const K w[] = {{0.0F, Dazed(), 0, 0}, {0.35F, Dazed(), 0, 0},
++						               {0.6F, Doubled(), 0.2F, 0}, {0.9F, Doubled(), 0.2F, 0},
++						               {1.5F, Flat(), 0.6F, 0}};
++						f.killer = Sample(k, t);
++						f.victim = Sample(w, t);
++						break;
++					}
++					case ShotgunLong: {
++						Pose stab = AimDown();
++						stab.gunDir = {0.0F, 1.0F, -0.15F};
++						stab.handR = {0.22F, 0.8F, -0.45F};
++						stab.handL = {-0.08F, 1.0F, -0.45F};
++						stab.footL = {-0.3F, 0.6F, 0.0F};
++						Pose lift = Aim();
++						lift.gunDir = {0.0F, 0.85F, 0.52F};
++						lift.handR = {0.22F, 0.65F, -0.2F};
++						lift.handL = {-0.08F, 0.9F, 0.05F};
++						lift.lean = -0.2F;
++						Pose recoil = lift;
++						recoil.gunDir = {0.0F, 0.4F, 0.92F};
++						recoil.lean = -0.35F;
++						const K k[] = {{0.0F, Stand(), -1.8F, 0}, {0.55F, ButtBack(), -1.7F, 0},
++						               {0.9F, stab, -1.35F, 0}, {1.4F, stab, -1.35F, 0},
++						               {2.25F, lift, -1.25F, 0}, {3.15F, lift, -1.25F, 0},
++						               {3.28F, recoil, -1.4F, 0}, {4.4F, Stand(), -1.5F, 0}};
++						const K w[] = {{0.0F, Dazed(), 0, 0}, {0.85F, Dazed(), 0, 0},
++						               {1.05F, Doubled(), 0.1F, 0}, {1.5F, Doubled(), 0.1F, 0},
++						               {2.25F, Lifted(), 0, 0}, {3.15F, Lifted(), 0, 0},
++						               {3.9F, Flat(), 0.7F, 0}};
++						f.killer = Sample(k, t);
++						f.victim = Sample(w, t);
++						break;
++					}
++					default: { // ShotgunQuick
++						Pose recoil = Aim();
++						recoil.gunDir = {0.0F, 0.6F, 0.8F};
++						recoil.lean = -0.25F;
++						const K k[] = {{0.0F, Stand(), -1.5F, 0}, {0.25F, ButtBack(), -1.4F, 0},
++						               {0.4F, ButtHit(), -1.2F, 0}, {0.75F, Aim(), -1.35F, 0},
++						               {0.85F, Aim(), -1.35F, 0}, {0.98F, recoil, -1.5F, 0},
++						               {1.5F, Stand(), -1.45F, 0}};
++						const K w[] = {{0.0F, Dazed(), 0, 0}, {0.38F, Dazed(), 0, 0},
++						               {0.55F, HeadBack(), 0.2F, 0}, {0.85F, Dazed(), 0.15F, 0},
++						               {1.5F, Flat(), 0.7F, 0}};
++						f.killer = Sample(k, t);
++						f.victim = Sample(w, t);
++						break;
++					}
++				}
++				return f;
++			}
++		} // namespace glory
++	} // namespace client
++} // namespace spades
+diff --git a/Sources/Client/BSpadesVoxelParts.h b/Sources/Client/BSpadesVoxelParts.h
+new file mode 100644
+index 0000000..59ba81b
+--- /dev/null
++++ b/Sources/Client/BSpadesVoxelParts.h
+@@ -0,0 +1,93 @@
++#pragma once
++
++// Modelos derivados dos modelos do boneco: metades de braço e perna (para dobrar
++// cotovelo e joelho) e metades de cabeça e tronco (para as glory kills).
++
++#include <algorithm>
++#include <string>
++
++#include "IModel.h"
++#include "IRenderer.h"
++#include <Core/FileManager.h>
++#include <Core/VoxelModel.h>
++
++namespace spades {
++	namespace client {
++		namespace voxparts {
++			inline Handle<VoxelModel> LoadVoxels(const std::string& path) {
++				auto stream = FileManager::OpenForReading(path.c_str());
++				return VoxelModel::LoadKV6(*stream);
++			}
++
++			/** Metade de cima (`lower` = falso) ou de baixo de um braço ou perna. */
++			inline Handle<IModel> MakeHalf(IRenderer& renderer, VoxelModel& src, bool lower) {
++				const int half = src.GetDepth() / 2;
++				// um voxel de sobra de cada lado tapa a fresta na junta dobrada
++				const int from = lower ? half - 1 : 0;
++				const int to = lower ? src.GetDepth() : half + 1;
++				auto out = Handle<VoxelModel>::New(src.GetWidth(), src.GetHeight(), to - from);
++				for (int x = 0; x < src.GetWidth(); x++)
++					for (int y = 0; y < src.GetHeight(); y++)
++						for (int z = from; z < to; z++)
++							if (src.IsSolid(x, y, z))
++								out->SetSolid(x, y, z - from, src.GetColor(x, y, z));
++				Vector3 origin = src.GetOrigin();
++				if (lower)
++					origin.z = -1.0F;
++				out->SetOrigin(origin);
++				return renderer.CreateModel(*out);
++			}
++
++			/**
++			 * Um pedaço cortado ao meio no eixo `axis` (0 = x, 2 = z), com a face do
++			 * corte em carne e um osso no meio. `center` recebe onde o meio do pedaço
++			 * ficava, em voxels, no espaço do modelo inteiro. O modelo volta centrado.
++			 */
++			inline Handle<IModel> MakeCut(IRenderer& renderer, VoxelModel& src, int axis,
++			                              bool second, Vector3& center) {
++				const int size[3] = {src.GetWidth(), src.GetHeight(), src.GetDepth()};
++				int lo[3] = {0, 0, 0};
++				int hi[3] = {size[0], size[1], size[2]};
++				const int mid = size[axis] / 2;
++				(second ? lo : hi)[axis] = mid;
++				const int w = hi[0] - lo[0], h = hi[1] - lo[1], d = hi[2] - lo[2];
++				auto out = Handle<VoxelModel>::New(w, h, d);
++				for (int x = 0; x < w; x++)
++					for (int y = 0; y < h; y++)
++						for (int z = 0; z < d; z++)
++							if (src.IsSolid(x + lo[0], y + lo[1], z + lo[2]))
++								out->SetSolid(x, y, z, src.GetColor(x + lo[0], y + lo[1], z + lo[2]));
++
++				// o KV6 é oco: a face do corte é preenchida linha a linha
++				const int face = second ? 0 : hi[axis] - lo[axis] - 1;
++				const int a = axis == 0 ? 1 : 0, b = axis == 2 ? 1 : 2;
++				const int dims[3] = {w, h, d};
++				for (int i = 0; i < dims[a]; i++) {
++					int first = -1, last = -1;
++					for (int j = 0; j < dims[b]; j++) {
++						int c[3];
++						c[axis] = face, c[a] = i, c[b] = j;
++						if (out->IsSolid(c[0], c[1], c[2])) {
++							if (first < 0)
++								first = j;
++							last = j;
++						}
++					}
++					for (int j = first; first >= 0 && j <= last; j++) {
++						int c[3];
++						c[axis] = face, c[a] = i, c[b] = j;
++						const bool bone = std::abs(i - dims[a] / 2) < 2 && std::abs(j - dims[b] / 2) < 2;
++						const bool dark = ((i * 7 + j * 13) % 5) < 2;
++						// cor como 0xBBGGRR
++						out->SetSolid(c[0], c[1], c[2],
++						              bone ? 0xC8DCE6U : dark ? 0x000050U : 0x101496U);
++					}
++				}
++				center = MakeVector3(lo[0] + w * 0.5F, lo[1] + h * 0.5F, lo[2] + d * 0.5F) +
++				         src.GetOrigin();
++				out->SetOrigin(MakeVector3(-w * 0.5F, -h * 0.5F, -d * 0.5F));
++				return renderer.CreateModel(*out);
++			}
++		} // namespace voxparts
++	} // namespace client
++} // namespace spades
+diff --git a/Sources/Client/Client.cpp b/Sources/Client/Client.cpp
+index 0cc8e7e..90ac471 100644
+--- a/Sources/Client/Client.cpp
++++ b/Sources/Client/Client.cpp
+@@ -1039,6 +1039,7 @@ namespace spades {
+ 			}
+ 			UpdateTaunts();
+ 			UpdateEmotes();
++			UpdateGlory();
+ 
+ 			// render scene
+ 			Stopwatch drawTimer;
+diff --git a/Sources/Client/Client.h b/Sources/Client/Client.h
+index b2260ca..f9de3c5 100644
+--- a/Sources/Client/Client.h
++++ b/Sources/Client/Client.h
+@@ -47,6 +47,7 @@
+ #include "INetClient.h"
+ #include "NetClient.h"
+ #include "ILocalEntity.h"
++#include "BSpadesGlory.h"
+ #include "Emotes.h"
+ #include "IRenderer.h"
+ #include "IWorldListener.h"
+@@ -1015,6 +1016,56 @@ namespace spades {
+ 			void StopAllEmotes();
+ 			void UpdateEmotes();
+ 			void ApplyEmoteCamera(SceneDefinition&);
++			// ---- glory kills (ver Client_Glory.cpp) ----
++			/** Um inimigo morto cambaleando, ou sendo executado. */
++			struct GloryVictim {
++				double start = 0.0;  // começo do cambaleio
++				Vector3 base, front; // chão embaixo dele e para onde olha
++				// aparência na hora da morte: ele pode renascer com outra
++				std::string modelPath;
++				int team = 0, weapon = 0;
++				bool local = false;
++				IntVector3 color;
++				std::vector<Wound> wounds;
++				int lost = 0;                 // bits de `Corpse::BodyPart`
++				unsigned int corpseSerial = 0; // cadáver escondido que ele vira
++				int killerId = -1;
++				float seed = 0.0F;
++
++				// execução
++				bool executing = false;
++				int executor = -1, variant = 0, nextImpact = 0;
++				double execStart = 0.0;
++				bool finished = false, bodyGone = false;
++				Vector3 origin, axis; // chão da cena e direção executor → vítima
++				Player::ToolType lastTool = Player::ToolSpade;
++				Vector3 lookAt;
++				float muzzle = 0.0F; // tempo restante do clarão
++				Vector3 muzzlePos;
++			};
++			std::map<int, GloryVictim> gloryVictims; // por id da vítima
++			bool gloryThirdPerson = false;
++
++			bool CanStagger(Player& killer, Player& victim, KillType, int lost);
++			void StartStagger(Player& killer, Player& victim, Corpse&,
++			                  const std::vector<Wound>&, int lost);
++			bool EnemyVisibleNear(int team, const Vector3& eye, float radius, int ignore);
++			bool TryGloryKill();
++			bool StartExecution(int killerId, int victimId, int variant);
++			void AbortExecution(int victimId);
++			void AbortLocalGlory();
++			bool IsExecuting() const;
++			bool IsGloryKiller(int playerId) const;
++			void ReceiveGlory(int playerId, int code);
++			void UpdateGlory();
++			void GloryImpact(GloryVictim&, const glory::Impact&);
++			void GloryFinish(int victimId, GloryVictim&);
++			void GloryRelease(int victimId, GloryVictim&);
++			Corpse* FindCorpse(unsigned int serial);
++			void ClearGlory() { gloryVictims.clear(); }
++			void AddGloryToScene();
++			void ApplyGloryCamera(SceneDefinition&);
++
+ 			/** O que a rodinha devolveu: taunt ou emote. */
+ 			void UseSocial(int choice);
+ 			/** Clique num "+" do placar. */
+diff --git a/Sources/Client/ClientPlayer.cpp b/Sources/Client/ClientPlayer.cpp
+index ad7eb74..a83d9ef 100644
+--- a/Sources/Client/ClientPlayer.cpp
++++ b/Sources/Client/ClientPlayer.cpp
+@@ -2195,6 +2195,9 @@ namespace spades {
+ 				return;
+ 
+ 			bool isThirdPerson = ShouldRenderInThirdPersonView();
++			// quem está executando é desenhado pela cena da glory kill
++			if (p.IsAlive() && client.IsGloryKiller(p.GetId()))
++				return;
+ 			if (p.IsAlive() && client.FindEmote(p.GetId())) {
+ 				const bool behind = p.IsLocalPlayer() && client.emoteThirdPerson;
+ 				AddToSceneEmote(!isThirdPerson && !behind);
+@@ -2233,7 +2236,7 @@ namespace spades {
+ 		void ClientPlayer::Draw2D() {
+ 			const LeanHandedness hand(player, client.GetLeanTilt(), aimDownState);
+ 			if (!ShouldRenderInThirdPersonView() && player.IsAlive() &&
+-			    !client.FindEmote(player.GetId()) &&
++			    !client.FindEmote(player.GetId()) && !client.IsGloryKiller(player.GetId()) &&
+ 			    !(player.IsLocalPlayer() && client.IsEmoteCameraHeld())) {
+ 				asIScriptObject* curSkin = GetCurrentSkin(true);
+ 
+diff --git a/Sources/Client/ClientPlayer_Emote.cpp b/Sources/Client/ClientPlayer_Emote.cpp
+index 40e2f92..3eec103 100644
+--- a/Sources/Client/ClientPlayer_Emote.cpp
++++ b/Sources/Client/ClientPlayer_Emote.cpp
+@@ -6,6 +6,7 @@
+ #include <initializer_list>
+ 
+ #include "BSpadesSkins.h"
++#include "BSpadesVoxelParts.h"
+ #include "CTFGameMode.h"
+ #include "Gore.h"
+ #include "IModel.h"
+@@ -22,6 +23,9 @@ SPADES_SETTING(cg_bsGoreLevel);
+ 
+ namespace spades {
+ 	namespace client {
++		using voxparts::LoadVoxels;
++		using voxparts::MakeHalf;
++
+ 		namespace {
+ 			struct Box {
+ 				int x0, x1, y0, y1, z0, z1;
+@@ -41,30 +45,6 @@ namespace spades {
+ 				return renderer.CreateModel(*model);
+ 			}
+ 
+-			Handle<VoxelModel> LoadVoxels(const std::string& path) {
+-				auto stream = FileManager::OpenForReading(path.c_str());
+-				return VoxelModel::LoadKV6(*stream);
+-			}
+-
+-			/** Metade de cima (`lower` = falso) ou de baixo de um braço ou perna. */
+-			Handle<IModel> MakeHalf(IRenderer& renderer, VoxelModel& src, bool lower) {
+-				const int half = src.GetDepth() / 2;
+-				// um voxel de sobra de cada lado tapa a fresta na junta dobrada
+-				const int from = lower ? half - 1 : 0;
+-				const int to = lower ? src.GetDepth() : half + 1;
+-				auto out = Handle<VoxelModel>::New(src.GetWidth(), src.GetHeight(), to - from);
+-				for (int x = 0; x < src.GetWidth(); x++)
+-					for (int y = 0; y < src.GetHeight(); y++)
+-						for (int z = from; z < to; z++)
+-							if (src.IsSolid(x, y, z))
+-								out->SetSolid(x, y, z - from, src.GetColor(x, y, z));
+-				Vector3 origin = src.GetOrigin();
+-				if (lower)
+-					origin.z = -1.0F;
+-				out->SetOrigin(origin);
+-				return renderer.CreateModel(*out);
+-			}
+-
+ 			/** Cabeça piscando um olho só: meia cabeça de olhos fechados. */
+ 			Handle<IModel> MakeWink(IRenderer& renderer, VoxelModel& open, VoxelModel& closed) {
+ 				auto out = Handle<VoxelModel>::New(open.GetWidth(), open.GetHeight(),
+diff --git a/Sources/Client/Client_Glory.cpp b/Sources/Client/Client_Glory.cpp
+new file mode 100644
+index 0000000..e3f0afa
+--- /dev/null
++++ b/Sources/Client/Client_Glory.cpp
+@@ -0,0 +1,835 @@
++// Glory kills: quem cambaleia, a execução (local e dos outros), o golpe final,
++// o desenho dos dois bonecos e a câmera.
++#include "Client.h"
++
++#include <chrono>
++
++#include "BSpadesSkins.h"
++#include "BSpadesVoxelParts.h"
++#include "BloodMarks.h"
++#include "ClientPlayer.h"
++#include "Corpse.h"
++#include "GameMap.h"
++#include "Gore.h"
++#include "GunDebris.h"
++#include "IAudioChunk.h"
++#include "IAudioDevice.h"
++#include "IRenderer.h"
++#include "Player.h"
++#include "StumpEffects.h"
++#include "Taunts.h"
++#include "TeamModels.h"
++#include "Weapon.h"
++#include "World.h"
++#include <Core/Settings.h>
++
++DEFINE_SPADES_SETTING(cg_bsGloryKills, "1");
++DEFINE_SPADES_SETTING(cg_bsGloryCamera, "1"); // zoom, inclinação, borrão e tremor
++SPADES_SETTING(cg_bsBloodSplash);
++SPADES_SETTING(cg_bsGoreLevel);
++SPADES_SETTING(cg_ragdoll);
++SPADES_SETTING(cg_keyEmoteCamera);
++
++namespace spades {
++	namespace client {
++		namespace {
++			double GloryNow() {
++				return std::chrono::duration<double>(
++				         std::chrono::steady_clock::now().time_since_epoch())
++				  .count();
++			}
++
++			Vector3 RightOf(const Vector3& front) { return MakeVector3(-front.y, front.x, 0.0F); }
++			const Vector3 kUp = MakeVector3(0.0F, 0.0F, -1.0F);
++
++			Vector3 Flat(Vector3 v) {
++				v.z = 0.0F;
++				return v.GetSquaredLength() > 1.0E-6F ? v.Normalize() : MakeVector3(1, 0, 0);
++			}
++
++			/** Referencial de um corpo no mundo: pés em `root`, virado para `front`. */
++			struct Stage {
++				Vector3 root, front;
++				Vector3 Dir(const emotes::V& v) const {
++					return RightOf(front) * v.x + front * v.y + kUp * v.z;
++				}
++				Vector3 Pos(const emotes::V& v) const { return root + Dir(v); }
++			};
++
++			/** Onde ficam os dois corpos num instante da execução. */
++			struct Scene {
++				Stage killer, victim;
++				emotes::Skeleton killerBody, victimBody;
++			};
++
++			/** Visto de lado: a parede não deixa ver nem atravessar. */
++			bool Clear(GameMap& map, const Vector3& from, const Vector3& to) {
++				const Vector3 d = to - from;
++				const float length = d.GetLength();
++				if (length < 0.01F)
++					return true;
++				const GameMap::RayCastResult res =
++				  map.CastRay2(from, d, static_cast<int>(length) + 2);
++				return !res.hit || (res.hitPos - from).GetLength() >= length;
++			}
++
++			/** O chão embaixo de `pos`, se estiver perto. */
++			bool FloorBelow(GameMap& map, const Vector3& pos, float& z) {
++				const int x = static_cast<int>(floorf(pos.x)), y = static_cast<int>(floorf(pos.y));
++				const int from = static_cast<int>(floorf(pos.z));
++				for (int i = from; i <= from + 4 && i < 64; i++) {
++					if (i >= 0 && map.IsSolidWrapped(x, y, i)) {
++						z = static_cast<float>(i);
++						return true;
++					}
++				}
++				return false;
++			}
++
++			Corpse::Joints JointsOf(const emotes::Skeleton& s, const Stage& stage) {
++				const auto side = [&](const emotes::V& c, float k) {
++					return stage.Pos(c + s.chest.right * k);
++				};
++				const emotes::V shoulders = s.neck - s.chest.up * 0.1F;
++				Corpse::Joints j;
++				j.shoulderR = side(shoulders, 0.4F);
++				j.shoulderL = side(shoulders, -0.4F);
++				j.hipR = side(s.hips, 0.4F);
++				j.hipL = side(s.hips, -0.4F);
++				j.handR = stage.Pos(s.handR);
++				j.handL = stage.Pos(s.handL);
++				j.footR = stage.Pos(s.footR);
++				j.footL = stage.Pos(s.footL);
++				j.head = stage.Pos(shoulders + s.head.up * 1.0F);
++				return j;
++			}
++
++			const char* GunSound(int weapon) {
++				switch (weapon) {
++					case RIFLE_WEAPON: return "Sounds/Weapons/Rifle/Fire1.opus";
++					case SMG_WEAPON: return "Sounds/Weapons/SMG/V2Third1.opus";
++					default: return "Sounds/Weapons/Shotgun/Fire.opus";
++				}
++			}
++		} // namespace
++
++		Corpse* Client::FindCorpse(unsigned int serial) {
++			for (const auto& c : corpses) {
++				if (c->GetSerial() == serial)
++					return c.get();
++			}
++			return nullptr;
++		}
++
++		bool Client::EnemyVisibleNear(int team, const Vector3& eye, float radius, int ignore) {
++			GameMap* gameMap = map.GetPointerOrNull();
++			if (!world || !gameMap)
++				return false;
++			const bool ffa = world->IsModeFFA();
++			for (unsigned int i = 0; i < world->GetNumPlayerSlots(); i++) {
++				auto p = world->GetPlayer(i);
++				if (!p || static_cast<int>(i) == ignore || !p->IsAlive() || p->IsSpectator())
++					continue;
++				if (!ffa && p->GetTeamId() == team)
++					continue;
++				// inimigo atrás de parede não conta
++				if ((p->GetEye() - eye).GetLength() <= radius && Clear(*gameMap, eye, p->GetEye()))
++					return true;
++			}
++			return false;
++		}
++
++		bool Client::CanStagger(Player& killer, Player& victim, KillType kt, int lost) {
++			GameMap* gameMap = map.GetPointerOrNull();
++			if (!(int)cg_bsGloryKills || !(int)cg_ragdoll || IsDemoMode() || !gameMap)
++				return false;
++			if (&killer == &victim || victim.IsSpectator() ||
++			    (killer.IsTeammate(victim) && !world->IsModeFFA()))
++				return false;
++			if (kt != KillTypeWeapon && kt != KillTypeHeadshot && kt != KillTypeMelee &&
++			    kt != KillTypeGrenade)
++				return false;
++			if (lost & Corpse::PartHead) // cabeça estourada ou arrancada: cai direto
++				return false;
++			float floor;
++			if (!FloorBelow(*gameMap, victim.GetEye(), floor))
++				return false;
++			return !EnemyVisibleNear(killer.GetTeamId(), victim.GetEye(), glory::blockRadius,
++			                         killer.GetId());
++		}
++
++		void Client::StartStagger(Player& killer, Player& victim, Corpse& corpse,
++		                          const std::vector<Wound>& marks, int lost) {
++			// morreu de novo com o corpo anterior ainda de pé: aquele cai agora
++			const int victimId = victim.GetId();
++			AbortExecution(victimId);
++			const auto old = gloryVictims.find(victimId);
++			if (old != gloryVictims.end()) {
++				GloryRelease(victimId, old->second);
++				gloryVictims.erase(old);
++			}
++
++			float floor = victim.GetEye().z + 2.25F;
++			FloorBelow(*map, victim.GetEye(), floor);
++
++			GloryVictim v;
++			v.start = GloryNow();
++			v.base = MakeVector3(victim.GetEye().x, victim.GetEye().y, floor);
++			v.front = Flat(killer.GetEye() - victim.GetEye()); // de frente para quem atirou
++			v.modelPath = ClientPlayer::GetModelPath(victim.IsZombie(), victim.GetWeapon().GetName());
++			v.team = victim.GetTeamId();
++			v.weapon = victim.GetWeaponType();
++			v.local = victim.IsLocalPlayer();
++			v.color = victim.GetColor();
++			v.wounds = marks;
++			v.lost = lost;
++			v.corpseSerial = corpse.GetSerial();
++			v.killerId = killer.GetId();
++			v.seed = SampleRandomFloat();
++			corpse.SetHidden(true);
++			gloryVictims[victim.GetId()] = std::move(v);
++		}
++
++		bool Client::IsExecuting() const {
++			if (!world)
++				return false;
++			const auto local = world->GetLocalPlayerIndex();
++			return local && IsGloryKiller(static_cast<int>(*local));
++		}
++
++		bool Client::IsGloryKiller(int playerId) const {
++			for (const auto& e : gloryVictims) {
++				if (e.second.executing && e.second.executor == playerId)
++					return true;
++			}
++			return false;
++		}
++
++		bool Client::TryGloryKill() {
++			if (!world || IsDemoMode() || !(int)cg_bsGloryKills || !map)
++				return false;
++			auto player = world->GetLocalPlayer();
++			if (!player || !player->IsAlive() || player->IsSpectator() || staffSpectating)
++				return false;
++
++			int best = -1;
++			float bestDistance = glory::reach;
++			const Vector3 eye = player->GetEye();
++			const Vector3 front = Flat(player->GetFront());
++			for (const auto& e : gloryVictims) {
++				const GloryVictim& v = e.second;
++				if (v.executing || v.killerId != player->GetId())
++					continue;
++				Vector3 d = v.base - eye;
++				if (d.z < 0.5F || d.z > 4.0F) // outro andar
++					continue;
++				d.z = 0.0F;
++				const float distance = d.GetLength();
++				if (distance > bestDistance ||
++				    (distance > 0.8F && Vector3::Dot(d.Normalize(), front) < 0.4F) ||
++				    !Clear(*map, eye, v.base + kUp * 1.5F))
++					continue;
++				best = e.first;
++				bestDistance = distance;
++			}
++			if (best < 0)
++				return false;
++
++			const bool longOne =
++			  !EnemyVisibleNear(player->GetTeamId(), eye, glory::longRadius, player->GetId());
++			const glory::Gun gun = player->GetWeaponType() == RIFLE_WEAPON ? glory::Gun::Rifle
++			                       : player->GetWeaponType() == SMG_WEAPON ? glory::Gun::Smg
++			                                                               : glory::Gun::Shotgun;
++			const int variant = glory::Pick(gun, longOne, SampleRandomFloat(), SampleRandomFloat());
++			const Player::ToolType lastTool = player->GetTool();
++
++			StopLocalEmote();
++			ReleaseEmoteCamera();
++			if (!StartExecution(player->GetId(), best, variant))
++				return false;
++			gloryVictims[best].lastTool = lastTool;
++			gloryThirdPerson = false;
++			weapInput = WeaponInput();
++			aimingDownSight = false;
++			player->SetWeaponInput(weapInput);
++			SetSelectedTool(glory::UsesSpade(variant) ? Player::ToolSpade : Player::ToolWeapon,
++			                true);
++			tauntChannel->Send(player->GetId(), player->GetName(),
++			                   taunts::gloryCode + best * 32 + variant);
++			return true;
++		}
++
++		bool Client::StartExecution(int killerId, int victimId, int variant) {
++			const auto it = gloryVictims.find(victimId);
++			auto killer = world->GetPlayer(killerId);
++			if (it == gloryVictims.end() || it->second.executing || !killer || !killer->IsAlive() ||
++			    IsGloryKiller(killerId) || variant < 0 || variant >= glory::VariantCount)
++				return false;
++			GloryVictim& v = it->second;
++
++			v.executing = true;
++			v.executor = killerId;
++			v.variant = variant;
++			v.execStart = GloryNow();
++			v.nextImpact = 0;
++			v.finished = v.bodyGone = false;
++
++			// a cena é montada onde o executor está, para a câmera não pular
++			const Vector3 eye = killer->GetEye();
++			float floor = eye.z + 2.25F;
++			FloorBelow(*map, eye, floor);
++			const Vector3 feet = MakeVector3(eye.x, eye.y, floor);
++			v.axis = Flat(v.base - feet);
++			v.origin = feet + v.axis * 1.5F;
++			v.origin.z = v.base.z;
++			const IntVector3 block = (v.origin + kUp * 1.0F).Floor();
++			if (map->IsSolidWrapped(block.x, block.y, block.z))
++				v.origin = v.base;
++			v.lookAt = v.base + kUp * 2.0F;
++			return true;
++		}
++
++		void Client::AbortExecution(int victimId) {
++			const auto it = gloryVictims.find(victimId);
++			if (it == gloryVictims.end() || !it->second.executing)
++				return;
++			GloryVictim& v = it->second;
++			const bool local = world && world->GetLocalPlayerIndex() &&
++			                   static_cast<int>(*world->GetLocalPlayerIndex()) == v.executor;
++			if (local && world->GetLocalPlayer() && world->GetLocalPlayer()->IsAlive())
++				SetSelectedTool(v.lastTool, true);
++			if (v.finished) { // o golpe final já foi: a vítima cai
++				GloryRelease(victimId, v);
++				gloryVictims.erase(victimId);
++				return;
++			}
++			// volta a cambalear com o tempo que sobrava
++			v.start += GloryNow() - v.execStart;
++			v.executing = false;
++			v.executor = -1;
++		}
++
++		void Client::AbortLocalGlory() {
++			if (!world || !world->GetLocalPlayerIndex())
++				return;
++			const int local = static_cast<int>(*world->GetLocalPlayerIndex());
++			for (const auto& e : gloryVictims) {
++				if (!e.second.executing || e.second.executor != local)
++					continue;
++				const int victimId = e.first;
++				auto player = world->GetLocalPlayer();
++				tauntChannel->Send(local, player->GetName(),
++				                   taunts::gloryCode + victimId * 32 + taunts::gloryAbort);
++				AbortExecution(victimId);
++				return; // o mapa mudou
++			}
++		}
++
++		void Client::ReceiveGlory(int playerId, int code) {
++			if (!world || !(int)cg_bsGloryKills)
++				return;
++			const int victimId = code / 32, variant = code % 32;
++			if (variant != taunts::gloryAbort) {
++				StartExecution(playerId, victimId, variant);
++				return;
++			}
++			const auto it = gloryVictims.find(victimId);
++			if (it != gloryVictims.end() && it->second.executor == playerId)
++				AbortExecution(victimId);
++		}
++
++		void Client::GloryImpact(GloryVictim& v, const glory::Impact& hit) {
++			const glory::Frame f = glory::Evaluate(v.variant, hit.time);
++			const Stage stage{v.origin + v.axis * f.victim.along + RightOf(v.axis) * f.victim.side,
++			                  -v.axis};
++			const emotes::Skeleton s = emotes::Solve(f.victim.pose);
++			const emotes::V at = hit.where == glory::Where::Head   ? s.neck + s.head.up * 0.35F
++			                     : hit.where == glory::Where::Arm  ? s.elbowR
++			                     : hit.where == glory::Where::Leg  ? s.kneeR
++			                                                       : s.neck - s.chest.up * 0.4F;
++			const Vector3 pos = stage.Pos(at);
++
++			const bool shot = hit.hit == glory::Hit::Shot;
++			if (!IsMuted()) {
++				auto killer = world->GetPlayer(v.executor);
++				const char* file = shot && killer ? GunSound(killer->GetWeaponType())
++				                   : hit.hit == glory::Hit::Chop
++				                     ? "Sounds/Weapons/Spade/HitPlayer.opus"
++				                     : "Sounds/Weapons/Impacts/Flesh2.opus";
++				AudioParam param;
++				param.volume = shot ? 2.0F : 5.0F;
++				Handle<IAudioChunk> c = audioDevice->RegisterSound(file);
++				audioDevice->Play(c.GetPointerOrNull(), pos, param);
++			}
++			if (shot) {
++				v.muzzle = 0.07F;
++				v.muzzlePos = pos - v.axis * 0.5F;
++			}
++			Bleed(pos);
++			// respingo na tela de quem executa; o golpe final espirra bem mais
++			const auto localId = world->GetLocalPlayerIndex();
++			if ((int)cg_bsGoreLevel >= 2 && cg_bsBloodSplash && localId &&
++			    static_cast<int>(*localId) == v.executor) {
++				const bool last = hit.time >= glory::FinishTime(v.variant);
++				const bool isLong = glory::Duration(v.variant) > 2.0F;
++				bloodSplash.Spawn(last ? (isLong ? 4 : 3) : 1);
++			}
++			if ((int)cg_bsGoreLevel >= 2) {
++				const Vector3 away = v.axis * (shot ? 12.0F : 7.0F) + MakeVector3(0, 0, -4.0F);
++				bloodMarks->Spatter(pos, away, world->GetLocalPlayerIndex() &&
++				                                 static_cast<int>(*world->GetLocalPlayerIndex()) ==
++				                                   v.executor);
++			}
++		}
++
++		void Client::GloryFinish(int victimId, GloryVictim& v) {
++			v.finished = true;
++			auto local = world->GetLocalPlayer();
++			if ((int)cg_bsGoreLevel >= 2 && local && local->GetId() == v.executor) {
++				bsgore::Dirt& d = dirt[v.executor];
++				if (glory::UsesSpade(v.variant)) {
++					d.spade = true;
++					d.meleeKills++;
++				} else {
++					d.kills++;
++				}
++			}
++
++			Corpse* corpse = FindCorpse(v.corpseSerial);
++			const glory::Cut cut = glory::FinishCut(v.variant);
++			if (!corpse || (int)cg_bsGoreLevel < bsgore::Moderate || cut == glory::Cut::None)
++				return;
++
++			const glory::Frame f = glory::Evaluate(v.variant, glory::FinishTime(v.variant));
++			const Stage stage{v.origin + v.axis * f.victim.along + RightOf(v.axis) * f.victim.side,
++			                  -v.axis};
++			const emotes::Skeleton s = emotes::Solve(f.victim.pose);
++			corpse->SetPose(JointsOf(s, stage));
++
++			// uma metade de cabeça ou de tronco caindo, com a carne à mostra
++			const auto half = [&](const char* file, const emotes::Basis& basis, int axis,
++			                      bool second, const Vector3& push) {
++				const std::string path =
++				  TeamModelFile(v.modelPath, file, v.team, v.local);
++				auto source = voxparts::LoadVoxels(path);
++				Vector3 center;
++				Handle<IModel> model =
++				  voxparts::MakeCut(*renderer, *source, axis, second, center);
++				const Matrix4 frame =
++				  Matrix4::FromAxis(stage.Dir(basis.right), -stage.Dir(basis.front),
++				                    -stage.Dir(basis.up), stage.Pos(s.neck)) *
++				  Matrix4::Scale(-1.0F, -1.0F, 1.0F);
++				const Vector3 at = (frame * Matrix4::Scale(0.1F) * center).GetXYZ();
++				Matrix4 matrix = Matrix4::Translate(at - frame.GetOrigin()) * frame;
++				auto params = GunDebris::Params::Prop(
++				  audioDevice->RegisterSound("Sounds/Weapons/Impacts/Flesh3.opus"),
++				  ConvertColorRGB(v.color), 0.1F, 30.0F);
++				params.pushedByPlayers = false;
++				params.bounceSoundOnce = true;
++				AddLocalEntity(stmp::make_unique<GunDebris>(*this, model, matrix, push, params));
++			};
++			const Vector3 right = stage.Dir(s.chest.right), back = v.axis;
++			const Vector3 lift = MakeVector3(0.0F, 0.0F, -3.0F);
++			const auto halfHead = [&] {
++				// o x do modelo é espelhado: a segunda metade é a da esquerda
++				half("Head.kv6", s.head, 0, false, right * 3.0F + back * 1.5F + lift);
++				half("Head.kv6", s.head, 0, true, right * -3.0F + back * 1.5F + lift);
++			};
++			const int arms = Corpse::PartArmRight | Corpse::PartArmLeft;
++			const int limbs = arms | Corpse::PartLegRight | Corpse::PartLegLeft;
++
++			switch (cut) {
++				case glory::Cut::Decapitate:
++					corpse->Dismember(Corpse::PartHead);
++					v.lost |= Corpse::PartHead;
++					break;
++				case glory::Cut::BurstHead:
++					BurstLimb(*corpse, Corpse::PartHead, true);
++					v.lost |= Corpse::PartHead;
++					break;
++				case glory::Cut::SplitHead:
++					corpse->Destroy(Corpse::PartHead);
++					halfHead();
++					v.lost |= Corpse::PartHead;
++					break;
++				case glory::Cut::SplitBody:
++					corpse->Dismember(limbs & ~v.lost);
++					corpse->Destroy(Corpse::PartHead | Corpse::PartTorso);
++					halfHead();
++					half("Torso.kv6", s.chest, 0, false, right * 2.5F + lift * 0.5F);
++					half("Torso.kv6", s.chest, 0, true, right * -2.5F + lift * 0.5F);
++					v.bodyGone = true;
++					break;
++				case glory::Cut::SplitWaist:
++					corpse->Dismember((Corpse::PartHead | limbs) & ~v.lost);
++					corpse->Destroy(Corpse::PartTorso);
++					half("Torso.kv6", s.chest, 2, false, back * 4.0F + lift * 1.5F);
++					half("Torso.kv6", s.chest, 2, true, back * -1.0F);
++					v.bodyGone = true;
++					break;
++				default: break;
++			}
++		}
++
++		void Client::GloryRelease(int victimId, GloryVictim& v) {
++			Corpse* corpse = FindCorpse(v.corpseSerial);
++			if (!corpse)
++				return;
++
++			if (v.bodyGone) { // só os pedaços: o cadáver continua escondido
++				stumpEffects->Add(*corpse, Corpse::PartTorso | Corpse::PartHead);
++				return;
++			}
++
++			Stage stage{v.base, v.front};
++			emotes::Pose pose = glory::Stagger(
++			  static_cast<float>(GloryNow() - v.start), v.seed,
++			  !(v.lost & (Corpse::PartLegRight | Corpse::PartLegLeft)));
++			Vector3 fall = v.front * -1.0F;
++			if (v.finished) {
++				const glory::Frame f =
++				  glory::Evaluate(v.variant, glory::Duration(v.variant));
++				stage = {v.origin + v.axis * f.victim.along + RightOf(v.axis) * f.victim.side,
++				         -v.axis};
++				pose = f.victim.pose;
++				fall = v.axis * 0.5F;
++			}
++			corpse->SetPose(JointsOf(emotes::Solve(pose), stage));
++			corpse->SetHidden(false);
++			corpse->AddImpulse(fall);
++			stumpEffects->Add(*corpse, v.lost | Corpse::PartTorso);
++		}
++
++		void Client::UpdateGlory() {
++			if (!world || !map) {
++				ClearGlory();
++				return;
++			}
++			const double now = GloryNow();
++			const auto localId = world->GetLocalPlayerIndex();
++			for (auto it = gloryVictims.begin(); it != gloryVictims.end();) {
++				const int victimId = it->first;
++				GloryVictim& v = it->second;
++				++it; // o que vem abaixo pode apagar a entrada atual
++
++				if (!v.executing) {
++					if (now - v.start >= glory::staggerTime || !(int)cg_bsGloryKills) {
++						GloryRelease(victimId, v);
++						gloryVictims.erase(victimId);
++					}
++					continue;
++				}
++
++				auto killer = world->GetPlayer(v.executor);
++				if (!killer || !killer->IsAlive()) {
++					AbortExecution(victimId);
++					continue;
++				}
++				const float t = static_cast<float>(now - v.execStart);
++				glory::Impact hits[4];
++				const int n = glory::Impacts(v.variant, hits);
++				while (v.nextImpact < n && t >= hits[v.nextImpact].time)
++					GloryImpact(v, hits[v.nextImpact++]);
++				if (!v.finished && t >= glory::FinishTime(v.variant))
++					GloryFinish(victimId, v);
++				if (t < glory::Duration(v.variant))
++					continue;
++
++				if (localId && static_cast<int>(*localId) == v.executor)
++					SetSelectedTool(v.lastTool, true);
++				GloryRelease(victimId, v);
++				gloryVictims.erase(victimId);
++			}
++		}
++
++		void Client::AddGloryToScene() {
++			if (!world || !map || gloryVictims.empty())
++				return;
++			const double now = GloryNow();
++			auto local = world->GetLocalPlayer();
++
++			struct Look {
++				std::string modelPath;
++				int team, weapon, lost;
++				bool local;
++				Vector3 color;
++			};
++			struct Options {
++				bool head = true, spade = false, gun = false, outline = false, closed = false;
++				int blood = 0;
++				std::vector<Wound>* wounds = nullptr;
++			};
++
++			const auto draw = [&](const Look& look, const Stage& stage, const emotes::Skeleton& s,
++			                      const Options& o) {
++				ModelRenderParam param;
++				param.customColor = look.color;
++				param.xray = param.xrayOutline = o.outline;
++				param.xrayColor = MakeVector3(1.0F, 0.05F, 0.05F);
++
++				const Matrix4 scaler = Matrix4::Scale(0.1F) * Matrix4::Scale(-1, -1, 1);
++				const auto Frame = [&](const emotes::Basis& b, const Vector3& pos) {
++					return Matrix4::FromAxis(stage.Dir(b.right), -stage.Dir(b.front),
++					                         -stage.Dir(b.up), pos);
++				};
++				const auto file = [&](const char* name) {
++					return TeamModelFile(look.modelPath, name, look.team, look.local);
++				};
++				const auto wounded = [&](const std::string& path, const Matrix4& m, int mask,
++				                         const std::string& closed) {
++					auto model = renderer->RegisterModel(path.c_str());
++					param.matrix = m * scaler;
++					gore::RenderWounded(*renderer, *model, param, path, o.wounds, mask, o.blood,
++					                    gore::BloodArea::Body, closed);
++				};
++				wounded(file("Torso.kv6"), Frame(s.chest, stage.Pos(s.neck)), 1 << Wound::Torso,
++				        std::string());
++				if (o.head && !(look.lost & Corpse::PartHead)) {
++					const std::string path = file("Head.kv6");
++					wounded(path, Frame(s.head, stage.Pos(s.neck)), 1 << Wound::Head,
++					        o.closed ? BlinkHeadPath(path) : std::string());
++				}
++
++				// braços e pernas, em duas partes cada
++				const auto limb = [&](const char* name, int bit, const emotes::V& root,
++				                      const emotes::V& joint, const emotes::V& end, bool arm) {
++					if (look.lost & bit) {
++						gore::DrawStump(*renderer, stage.Pos(root),
++						                (stage.Pos(joint) - stage.Pos(root)).Normalize());
++						return;
++					}
++					const std::string path = file(name);
++					for (int lower = 0; lower < 2; lower++) {
++						Handle<IModel>& model = emoteModels[path + (lower ? "|lo" : "|hi")];
++						if (!model)
++							model = voxparts::MakeHalf(*renderer, *voxparts::LoadVoxels(path),
++							                           lower != 0);
++						const Vector3 from = stage.Pos(lower ? joint : root);
++						const Vector3 z = (stage.Pos(lower ? end : joint) - from).Normalize();
++						Vector3 x = stage.Dir(s.chest.right);
++						x = x - z * Vector3::Dot(x, z);
++						if (x.GetSquaredLength() < 0.001F) {
++							x = stage.Dir(s.chest.front);
++							x = x - z * Vector3::Dot(x, z);
++						}
++						x = x.Normalize();
++						param.matrix =
++						  Matrix4::FromAxis(x, Vector3::Cross(z, x).Normalize(), z, from) * scaler;
++						if (arm)
++							param.matrix = param.matrix * Matrix4::Scale(0.75F, 0.75F, 1.0F);
++						renderer->RenderModel(*model, param);
++					}
++				};
++				limb("ArmRight.kv6", Corpse::PartArmRight, s.shoulderR, s.elbowR, s.handR, true);
++				limb("Arm.kv6", Corpse::PartArmLeft, s.shoulderL, s.elbowL, s.handL, true);
++				// como no cadáver: a "LegRight" fica do lado esquerdo
++				limb("LegRight.kv6", Corpse::PartLegRight, s.hipL, s.kneeL, s.footL, false);
++				limb("Leg.kv6", Corpse::PartLegLeft, s.hipR, s.kneeR, s.footR, false);
++
++				if (!o.spade && !o.gun)
++					return;
++				const Vector3 aim = stage.Dir(s.gunDir).Normalize();
++				Vector3 up = stage.Dir(s.chest.up);
++				up = up - aim * Vector3::Dot(up, aim);
++				if (up.GetSquaredLength() < 0.001F)
++					up = stage.Dir(s.chest.front) - aim * Vector3::Dot(stage.Dir(s.chest.front), aim);
++				up = up.Normalize();
++
++				if (o.spade) {
++					std::string path =
++					  BSpadesResolveAsset(BSpadesBaseProfile(look.team), BSpadesSpade,
++					                      "Models/Weapons/Spade/Spade.kv6");
++					if (path.empty())
++						path = "Models/Weapons/Spade/Spade.kv6";
++					// a lâmina é o lado -z do modelo; a mão segura perto do cabo
++					const Vector3 z = -aim;
++					const Vector3 x = Vector3::Cross(up, z).Normalize();
++					param.matrix = Matrix4::FromAxis(x, Vector3::Cross(z, x).Normalize(), z,
++					                                 stage.Pos(s.handR) + aim * 0.5F) *
++					               Matrix4::Scale(0.05F);
++					renderer->RenderModel(*renderer->RegisterModel(path.c_str()), param);
++					return;
++				}
++
++				const Vector3 back = -aim, down = -up;
++				const Matrix4 held =
++				  Matrix4::FromAxis(Vector3::Cross(back, down), back, down,
++				                    stage.Pos(s.handR) + aim * 0.1F) *
++				  Matrix4::Scale(-1.0F, -1.0F, 1.0F);
++				const int weapon = look.weapon == RIFLE_WEAPON ? BSpadesRifle
++				                   : look.weapon == SMG_WEAPON ? BSpadesSMG
++				                                               : BSpadesShotgun;
++				const auto& parts = BSpadesWeaponParts(
++				  *renderer, *audioDevice,
++				  BSpadesWeaponProfile(weapon, look.team, look.local), weapon, look.color);
++				if (!parts.empty()) {
++					const Vector3 center = BSpadesVanillaCenter(*renderer, weapon);
++					for (const BSpadesPart& part : parts) {
++						ModelRenderParam partParam = param;
++						partParam.customColor = part.color;
++						partParam.matrix = held * Matrix4::Translate(center) * part.matrix;
++						renderer->RenderModel(*part.model, partParam);
++					}
++				} else {
++					const char* names[] = {"Rifle", "SMG", "Shotgun"};
++					const int index = look.weapon == RIFLE_WEAPON ? 0
++					                  : look.weapon == SMG_WEAPON ? 1
++					                                              : 2;
++					const std::string path =
++					  std::string("Models/Weapons/") + names[index] + "/Weapon.kv6";
++					param.matrix = held * Matrix4::Scale(0.05F);
++					renderer->RenderModel(*renderer->RegisterModel(path.c_str()), param);
++				}
++			};
++
++			for (auto& entry : gloryVictims) {
++				const int victimId = entry.first;
++				GloryVictim& v = entry.second;
++				const Look look{v.modelPath, v.team,  v.weapon,
++				                v.lost,      v.local, ConvertColorRGB(v.color)};
++				Options o;
++				o.wounds = &v.wounds;
++				o.blood = GetDirt(victimId).BodyLevel();
++
++				if (!v.executing) {
++					const bool legs =
++					  !(v.lost & (Corpse::PartLegRight | Corpse::PartLegLeft));
++					const Stage stage{v.base, v.front};
++					const emotes::Skeleton s = emotes::Solve(
++					  glory::Stagger(static_cast<float>(now - v.start), v.seed, legs));
++					// pisca em vermelho para os inimigos dele, sem servir de wallhack
++					o.outline = local && (local->GetTeamId() != v.team || world->IsModeFFA()) &&
++					            fmod(now - v.start, 0.6) < 0.35 &&
++					            Clear(*map, lastSceneDef.viewOrigin, stage.Pos(s.neck));
++					draw(look, stage, s, o);
++					continue;
++				}
++
++				auto killer = world->GetPlayer(v.executor);
++				if (!killer)
++					continue;
++				const float t = static_cast<float>(now - v.execStart);
++				const glory::Frame f = glory::Evaluate(v.variant, t);
++				const float enter = emotes::Ease(0.0F, 0.25F, t);
++
++				Vector3 feet = killer->GetEye();
++				feet.z = v.origin.z;
++				const Vector3 killerAt =
++				  v.origin + v.axis * f.killer.along + RightOf(v.axis) * f.killer.side;
++				const Stage killerStage{Mix(feet, killerAt, enter), v.axis};
++				const Vector3 victimAt =
++				  v.origin + v.axis * f.victim.along + RightOf(v.axis) * f.victim.side;
++				const Stage victimStage{Mix(v.base, victimAt, enter),
++				                        Flat(Mix(v.front, -v.axis, enter))};
++				const emotes::Skeleton killerBody = emotes::Solve(f.killer.pose);
++				const emotes::Skeleton victimBody = emotes::Solve(f.victim.pose);
++
++				if (!v.bodyGone) {
++					o.closed = v.finished;
++					draw(look, victimStage, victimBody, o);
++					v.lookAt = victimStage.Pos(victimBody.neck + victimBody.head.up * 0.2F);
++				}
++
++				const Look me{
++				  ClientPlayer::GetModelPath(killer->IsZombie(), killer->GetWeapon().GetName()),
++				  killer->GetTeamId(), killer->GetWeaponType(), 0, killer->IsLocalPlayer(),
++				  ConvertColorRGB(killer->GetColor())};
++				Options mine;
++				mine.head = !(killer->IsLocalPlayer() && !gloryThirdPerson);
++				mine.spade = glory::UsesSpade(v.variant);
++				mine.gun = !mine.spade;
++				mine.blood = GetDirt(v.executor).BodyLevel();
++				draw(me, killerStage, killerBody, mine);
++
++				if (v.muzzle > 0.0F) {
++					v.muzzle -= 1.0F / 60.0F;
++					DynamicLightParam light;
++					light.origin = v.muzzlePos;
++					light.color = MakeVector3(3.0F, 1.8F, 0.6F);
++					light.radius = 6.0F;
++					renderer->AddLight(light);
++				}
++			}
++		}
++
++		void Client::ApplyGloryCamera(SceneDefinition& def) {
++			if (!world || !map || !IsExecuting())
++				return;
++			auto player = world->GetLocalPlayer();
++			if (!player || !player->IsAlive())
++				return;
++
++			for (const auto& entry : gloryVictims) {
++				const GloryVictim& v = entry.second;
++				if (!v.executing || v.executor != player->GetId())
++					continue;
++
++				const float t = static_cast<float>(GloryNow() - v.execStart);
++				const float duration = glory::Duration(v.variant);
++				const float k = emotes::Ease(0.0F, 0.2F, t) *
++				                (1.0F - emotes::Ease(duration - 0.3F, duration, t));
++				const glory::Frame f = glory::Evaluate(v.variant, t);
++				const Stage stage{v.origin + v.axis * f.killer.along +
++				                    RightOf(v.axis) * f.killer.side,
++				                  v.axis};
++				const emotes::Skeleton s = emotes::Solve(f.killer.pose);
++
++				Vector3 eye, front;
++				if (gloryThirdPerson) {
++					const Vector3 center = v.origin - v.axis * 0.6F + kUp * 1.6F;
++					front = player->GetFront();
++					float distance = 4.2F;
++					GameMap::RayCastResult res = map->CastRay2(center, -front, 16);
++					if (res.hit && !res.startSolid)
++						distance = std::min(distance, (res.hitPos - center).GetLength() - 0.3F);
++					eye = center - front * std::max(distance, 0.3F);
++				} else {
++					eye = stage.Pos(emotes::Eye(s) + s.head.front * 0.22F);
++					const IntVector3 block = eye.Floor();
++					if (map->IsSolidWrapped(block.x, block.y, block.z))
++						eye = def.viewOrigin;
++					eye = Mix(def.viewOrigin, eye, k);
++					front = Mix(def.viewAxis[2], (v.lookAt - eye).Normalize(), k).Normalize();
++				}
++
++				def.viewOrigin = eye;
++				def.viewAxis[0] = -Vector3::Cross(kUp, front).Normalize();
++				def.viewAxis[1] = -Vector3::Cross(front, def.viewAxis[0]);
++				def.viewAxis[2] = front;
++
++				if (!(int)cg_bsGloryCamera)
++					return;
++
++				glory::Impact hits[4];
++				const int n = glory::Impacts(v.variant, hits);
++				const float finish = glory::FinishTime(v.variant);
++				float shake = 0.0F, roll = 0.0F, blur = 0.0F, punch = 0.0F;
++				for (int i = 0; i < n; i++) {
++					const float age = t - hits[i].time;
++					if (age < 0.0F || age > 0.45F)
++						continue;
++					const bool last = hits[i].time >= finish;
++					const float power = (last ? 1.0F : 0.55F) * (1.0F - age / 0.45F);
++					shake += sinf(age * 75.0F) * 0.09F * power;
++					// a cabeça tomba para um lado e para o outro, golpe a golpe
++					roll += (i % 2 ? -0.16F : 0.16F) * power;
++					blur += 0.35F * power;
++					punch += (last ? 0.16F : 0.07F) * power;
++				}
++				// a lente fecha devagar enquanto o golpe final é armado
++				const float windup =
++				  emotes::Ease(finish - 0.7F, finish, t) * (1.0F - emotes::Ease(finish, finish + 0.5F, t));
++				const float zoom = 1.0F - 0.12F * windup - punch;
++
++				def.viewOrigin += def.viewAxis[0] * shake + def.viewAxis[1] * (shake * 0.6F);
++				const Vector3 x = def.viewAxis[0], y = def.viewAxis[1];
++				def.viewAxis[0] = x * cosf(roll) + y * sinf(roll);
++				def.viewAxis[1] = y * cosf(roll) - x * sinf(roll);
++				def.fovX = 2.0F * atanf(tanf(def.fovX * 0.5F) * zoom);
++				def.fovY = 2.0F * atanf(tanf(def.fovY * 0.5F) * zoom);
++				def.radialBlur += blur;
++				return;
++			}
++		}
++	} // namespace client
++} // namespace spades
+diff --git a/Sources/Client/Client_Input.cpp b/Sources/Client/Client_Input.cpp
+index 2143505..dba1af5 100644
+--- a/Sources/Client/Client_Input.cpp
++++ b/Sources/Client/Client_Input.cpp
+@@ -824,6 +824,25 @@ namespace spades {
+ 					return;
+ 				}
+ 
++				// glory kill: a tecla da câmera alterna 1ª/3ª pessoa, e nada de
++				// atirar, cavar ou trocar de ferramenta até terminar
++				if (IsExecuting()) {
++					if (CheckKey(cg_keyEmoteCamera, name)) {
++						if (down)
++							gloryThirdPerson = !gloryThirdPerson;
++						return;
++					}
++					if (CheckKey(cg_keyAttack, name) || CheckKey(cg_keyAltAttack, name) ||
++					    CheckKey(cg_keyReloadWeapon, name) || CheckKey(cg_keyToolSpade, name) ||
++					    CheckKey(cg_keyToolBlock, name) || CheckKey(cg_keyToolWeapon, name) ||
++					    CheckKey(cg_keyToolGrenade, name) || CheckKey(cg_keyLastTool, name) ||
++					    CheckKey(cg_keySocialWheel, name) || name == "WheelUp" ||
++					    name == "WheelDown")
++						return;
++				} else if (down && CheckKey(cg_keyAltAttack, name) && TryGloryKill()) {
++					return; // o clique não chega ao servidor: a pá não cava
++				}
++
+ 				// só tem efeito durante um emote; fora dele a tecla segue livre
+ 				if (CheckKey(cg_keyEmoteCamera, name) && down &&
+ 				    (FindEmote(p.GetId()) || IsEmoteCameraHeld())) {
+diff --git a/Sources/Client/Client_LocalEnts.cpp b/Sources/Client/Client_LocalEnts.cpp
+index a151a95..b2cdc08 100644
+--- a/Sources/Client/Client_LocalEnts.cpp
++++ b/Sources/Client/Client_LocalEnts.cpp
+@@ -93,6 +93,7 @@ namespace spades {
+ 		void Client::CleanProps() {
+ 			lastLocalCorpse = nullptr;
+ 			corpses.clear();
++			ClearGlory();
+ 			carried.clear();
+ 			for (auto it = localEntities.begin(); it != localEntities.end();) {
+ 				if (dynamic_cast<GunDebris*>(it->get()))
+@@ -132,7 +133,7 @@ namespace spades {
+ 					break;
+ 
+ 				auto& c = *it;
+-				if (c->IsVisibleFrom(lastSceneDef.viewOrigin))
++				if (c->IsHidden() || c->IsVisibleFrom(lastSceneDef.viewOrigin))
+ 					continue;
+ 
+ 				if (c.get() == lastLocalCorpse)
+@@ -151,7 +152,7 @@ namespace spades {
+ 				++it;
+ 
+ 				auto& c = *cur;
+-				if (c->GetPlayerId() != playerId)
++				if (c->GetPlayerId() != playerId || c->IsHidden())
+ 					continue;
+ 
+ 				if (c.get() == lastLocalCorpse)
+@@ -166,6 +167,7 @@ namespace spades {
+ 			// remove all corpses
+ 			lastLocalCorpse = nullptr;
+ 			corpses.clear();
++			ClearGlory();
+ 
+ 			damageIndicators.clear();
+ 			soundFeedbackIndicators.clear();
+diff --git a/Sources/Client/Client_Scene.cpp b/Sources/Client/Client_Scene.cpp
+index 3b0412d..fd69ea5 100644
+--- a/Sources/Client/Client_Scene.cpp
++++ b/Sources/Client/Client_Scene.cpp
+@@ -456,8 +456,10 @@ namespace spades {
+ 					}
+ 				}
+ 
+-				if (cameraMode == ClientCameraMode::FirstPersonLocal)
++				if (cameraMode == ClientCameraMode::FirstPersonLocal) {
+ 					ApplyEmoteCamera(def);
++					ApplyGloryCamera(def);
++				}
+ 
+ 				// Add vibration effects
+ 				if (shakeLevel >= 1) {
+@@ -754,6 +756,8 @@ namespace spades {
+ 					c->AddToScene();
+ 				}
+ 
++				AddGloryToScene();
++
+ 				// draw map objects
+ 				AddMapObjectsToScene();
+ 
+diff --git a/Sources/Client/Client_Taunt.cpp b/Sources/Client/Client_Taunt.cpp
+index 2b7bd66..b24ba3a 100644
+--- a/Sources/Client/Client_Taunt.cpp
++++ b/Sources/Client/Client_Taunt.cpp
+@@ -128,6 +128,11 @@ namespace spades {
+ 				    world->GetLocalPlayerIndex() == e.playerId)
+ 					continue;
+ 
++				if (e.taunt >= taunts::gloryCode) {
++					ReceiveGlory(e.playerId, e.taunt - taunts::gloryCode);
++					continue;
++				}
++
+ 				if (e.taunt >= taunts::emoteCode) {
+ 					if (e.taunt == taunts::emoteCode)
+ 						activeEmotes.erase(e.playerId);
+diff --git a/Sources/Client/Client_Update.cpp b/Sources/Client/Client_Update.cpp
+index 9db8c62..4223e37 100644
+--- a/Sources/Client/Client_Update.cpp
++++ b/Sources/Client/Client_Update.cpp
+@@ -717,6 +717,13 @@ namespace spades {
+ 			PlayerInput inp = playerInput;
+ 			WeaponInput winp = weapInput;
+ 
++			// durante a glory kill o jogador fica parado e sem usar nada
++			if (IsExecuting()) {
++				inp = PlayerInput();
++				winp = weapInput = WeaponInput();
++				aimingDownSight = false;
++			}
++
+ 			bool isToolWeapon = player.IsToolWeapon();
+ 			bool isWeaponShotgun = weapon.IsReloadSlow();
+ 			bool isToggleADSMode = isToolWeapon && !cg_holdAimDownSight;
+@@ -1767,15 +1774,17 @@ namespace spades {
+ 						BurstLimb(*corp, static_cast<Corpse::BodyPart>(bit), killer.IsLocalPlayer());
+ 				}
+ 				corp->Dismember(outcome.severed);
++				const int lost = outcome.severed | outcome.burst;
++				const bool stagger = CanStagger(killer, victim, kt, lost);
+ 				// every body leaves a pool, even in one piece
+-				stumpEffects->Add(*corp, outcome.severed | outcome.burst | Corpse::PartTorso);
++				if (!stagger) // quem cambaleia só sangra no chão quando cair
++					stumpEffects->Add(*corp, lost | Corpse::PartTorso);
+ 
+ 				const std::vector<Wound> deathWounds = DeathWounds(killer, victim, kt, *corp);
+-				const int lost = outcome.severed | outcome.burst;
+ 				corp->SetWounds(deathWounds, lost);
+ 
+ 				// animação de morte: só em tiro ou pá, e só de vez em quando
+-				if (cg_bsDeathAnim && !exploded && killerId != victimId
++				if (cg_bsDeathAnim && !stagger && !exploded && killerId != victimId
+ 					&& (kt == KillTypeWeapon || kt == KillTypeHeadshot || kt == KillTypeMelee)
+ 					&& SampleRandomFloat() < bsanim::Chance(gore)) {
+ 					// o último ferimento feito por quem matou diz onde pegou
+@@ -1801,6 +1810,8 @@ namespace spades {
+ 
+ 				if (victim.IsLocalPlayer())
+ 					lastLocalCorpse = corp.get();
++				if (stagger)
++					StartStagger(killer, victim, *corp, deathWounds, lost);
+ 
+ 				corpses.emplace_back(std::move(corp));
+ 				RemoveCorpses();
+@@ -2658,6 +2669,7 @@ namespace spades {
+ 			if (type == HurtTypeWeapon) {
+ 				StopLocalEmote();
+ 				ReleaseEmoteCamera();
++				AbortLocalGlory();
+ 			}
+ 
+ 			if (source.GetSquaredLength() < 0.01F) {
+diff --git a/Sources/Client/Corpse.cpp b/Sources/Client/Corpse.cpp
+index ea1c1c9..faa6a2a 100644
+--- a/Sources/Client/Corpse.cpp
++++ b/Sources/Client/Corpse.cpp
+@@ -680,6 +680,16 @@ namespace spades {
+ 				SPAssert(!n.pos.IsNaN());
+ 		}
+ 
++		void Corpse::SetPose(const Joints& j) {
++			// mesma ordem de `NodeType`; a perna 1 fica do lado esquerdo
++			const Vector3 pose[NodeCount] = {j.shoulderR, j.shoulderL, j.hipL,  j.hipR, j.handR,
++			                                 j.handL,     j.footL,     j.footR, j.head};
++			for (int i = 0; i < NodeCount; i++)
++				nodes[i].pos = nodes[i].prev = pose[i];
++			headSpin = headSpinVel = MakeVector3(0.0F, 0.0F, 0.0F);
++			timeAccum = 0.0F;
++		}
++
+ 		void Corpse::Dismember(int parts) {
+ 			const Vector3 side = nodes[Torso1].pos - nodes[Torso2].pos;
+ 			const Vector3 hips = (nodes[Torso3].pos + nodes[Torso4].pos) * 0.5F;
+@@ -769,6 +779,8 @@ namespace spades {
+ 		}
+ 
+ 		bool Corpse::Trace(const Vector3& from, const Vector3& to, float& t, BodyPart& part) const {
++			if (hidden)
++				return false;
+ 			bool found = false;
+ 			const auto test = [&](BodyPart p, const Vector3& a, const Vector3& b, float radius) {
+ 				float hit;
+@@ -926,7 +938,8 @@ namespace spades {
+ 			};
+ 
+ 			for (Node& n : nodes)
+-				push(n);
++				if (!hidden)
++					push(n);
+ 			for (Gib& g : gibs) {
+ 				if (!kickGibs || g.held) // na mão de alguém: não é chutado
+ 					continue;
+@@ -936,6 +949,8 @@ namespace spades {
+ 		}
+ 
+ 		void Corpse::Collide(Corpse& other) {
++			if (hidden || other.hidden)
++				return;
+ 			if ((GetCenter() - other.GetCenter()).GetSquaredLength() > 9.0F)
+ 				return;
+ 
+@@ -968,7 +983,7 @@ namespace spades {
+ 			const bool disableGravity = !isLocalPlayer && cg_corpseDisableGravity;
+ 
+ 			// Verlet integration
+-			for (int i = 0; i < NodeCount; i++)
++			for (int i = 0; !hidden && i < NodeCount; i++)
+ 				Integrate(nodes[i], worldTime, disableGravity);
+ 
+ 			for (Gib& g : gibs) {
+@@ -988,6 +1003,9 @@ namespace spades {
+ 				CollideNode(g.n[1]);
+ 			}
+ 
++			if (hidden)
++				return;
++
+ 			if (anim != bsanim::Kind::None)
+ 				DriveAnimation();
+ 
+@@ -1084,16 +1102,19 @@ namespace spades {
+ 					gore::DrawStump(renderer, pos, dir);
+ 			};
+ 
+-			// Torso
++			// orientação do tronco
+ 			{
+-				model = renderer.RegisterModel((TeamModelFile(modelPath, "Torso.kv6", teamId, isLocalPlayer)).c_str());
+-
+ 				Vector3 tX, tY, tZ;
+ 				tX = ((tX1 + tX2) * 0.5F).Normalize();
+ 				tY = ((tY2 - tY1) * 0.5F).Normalize();
+ 				tZ = Vector3::Cross(tX, tY).Normalize();
+ 				tY = Vector3::Cross(tX, tZ).Normalize();
+ 				torso = Matrix4::FromAxis(tX, -tZ, -tY, center);
++			}
++
++			// Torso
++			if (!hidden && !(missingParts & PartTorso)) {
++				model = renderer.RegisterModel((TeamModelFile(modelPath, "Torso.kv6", teamId, isLocalPlayer)).c_str());
+ 
+ 				param.matrix = torso * scaler * Matrix4::Scale(-1, -1, 1); // rotate
+ 				draw(*model, TeamModelFile(modelPath, "Torso.kv6", teamId, isLocalPlayer), 1 << Wound::Torso);
+@@ -1101,12 +1122,12 @@ namespace spades {
+ 
+ 			// Head
+ 			const Gib* headGib = FindGib(PartHead);
+-			if ((missingParts & PartHead) && !headGib) {
++			if ((missingParts & PartHead) && !headGib && !hidden) {
+ 				// the head was blown apart: only the neck is left
+ 				const Vector3 hips = (nodes[Torso3].pos + nodes[Torso4].pos) * 0.5F;
+ 				stump(center, (center - hips).Normalize());
+ 			}
+-			if (!(missingParts & PartHead) || headGib) {
++			if (headGib || (!(missingParts & PartHead) && !hidden)) {
+ 				const std::string headPath = TeamModelFile(modelPath, "Head.kv6", teamId, isLocalPlayer);
+ 				model = renderer.RegisterModel(headPath.c_str());
+ 
+@@ -1141,6 +1162,8 @@ namespace spades {
+ 				draw(*model, headPath, 1 << Wound::Head, BlinkHeadPath(headPath));
+ 				if (headGib) {
+ 					stump(headBase, -aZ);
++				}
++				if (headGib && !hidden) {
+ 					stump(center,
+ 					      (center - (nodes[Torso3].pos + nodes[Torso4].pos) * 0.5F).Normalize());
+ 				}
+@@ -1150,12 +1173,14 @@ namespace spades {
+ 				NodeType root, NodeType tip, const Vector3& socket, const Matrix4& scale, bool isArm) {
+ 				const Gib* gib = FindGib(part);
+ 				const bool missing = (missingParts & part) != 0;
+-				if (missing) {
++				if (hidden && !gib)
++					return;
++				if (missing && !hidden) {
+ 					const Vector3 out = (nodes[tip].pos - nodes[root].pos).Normalize();
+ 					stump(socket, out);
+-					if (!gib)
+-						return;
+ 				}
++				if (missing && !gib)
++					return;
+ 
+ 				const Vector3 base = gib ? gib->n[0].pos : socket;
+ 				const Vector3 aZ = gib ? (gib->n[1].pos - gib->n[0].pos).Normalize()
+diff --git a/Sources/Client/Corpse.h b/Sources/Client/Corpse.h
+index b898f73..13607b0 100644
+--- a/Sources/Client/Corpse.h
++++ b/Sources/Client/Corpse.h
+@@ -93,6 +93,7 @@ namespace spades {
+ 			int missingParts;
+ 			float age = 0.0F;
+ 			bool frozen = false;
++			bool hidden = false;
+ 			std::vector<Wound> wounds;
+ 			unsigned int serial;
+ 
+@@ -186,6 +187,18 @@ namespace spades {
+ 			void Update(float dt, float worldTime);
+ 
+ 			int GetPlayerId() const { return playerId; }
++
++			/**
++			 * Escondido: o corpo não é simulado, desenhado nem atingido (os membros
++			 * decepados continuam caindo). Usado enquanto uma glory kill acontece.
++			 */
++			void SetHidden(bool h) { hidden = h; }
++			bool IsHidden() const { return hidden; }
++			/** Os nós numa pose de pé, em posições do mundo, parados. */
++			struct Joints {
++				Vector3 shoulderR, shoulderL, hipR, hipL, handR, handL, footR, footL, head;
++			};
++			void SetPose(const Joints&);
+ 			/** Congelado: continua desenhado, sem física nem interação. */
+ 			void SetFrozen(bool f) { frozen = f; }
+ 			bool IsFrozen() const { return frozen; }
+diff --git a/Sources/Client/Taunts.cpp b/Sources/Client/Taunts.cpp
+index 30e5cd9..97af9f6 100644
+--- a/Sources/Client/Taunts.cpp
++++ b/Sources/Client/Taunts.cpp
+@@ -75,7 +75,8 @@ namespace spades {
+ 					const Event e{data["id"].asInt(), data["taunt"].asInt(),
+ 					              data["name"].asString()};
+ 					if (!(e.taunt >= 1 && e.taunt <= count) &&
+-					    !(e.taunt >= emoteCode && e.taunt <= emoteCode + emotes::count))
++					    !(e.taunt >= emoteCode && e.taunt <= emoteCode + emotes::count) &&
++					    !(e.taunt >= gloryCode && e.taunt < gloryCode + 256 * 32))
+ 						return;
+ 					std::lock_guard<std::mutex> lock(mutex);
+ 					if (events.size() < 32)
+diff --git a/Sources/Client/Taunts.h b/Sources/Client/Taunts.h
+index 4bf2565..3254210 100644
+--- a/Sources/Client/Taunts.h
++++ b/Sources/Client/Taunts.h
+@@ -12,6 +12,9 @@ namespace spades {
+ 			const float radius = 12.0F; // blocos
+ 			const double cooldown = 40.0;  // segundos entre taunts do mesmo jogador
+ 			const int emoteCode = 100;      // na rede, 100 = parar emote, 101.. = emotes
++			// glory kill: gloryCode + vítima * 32 + variante (31 = interrompida)
++			const int gloryCode = 1000;
++			const int gloryAbort = 31;
+ 			const int maxHeard = 3;         // taunts audíveis ao mesmo tempo
+ 			const float volume = 0.85F;     // 15% abaixo dos outros sons do jogo
+ 
+diff --git a/Sources/Gui/UI/Settings/PreferencePanels.cpp b/Sources/Gui/UI/Settings/PreferencePanels.cpp
+index 7cfdd0d..65fcc02 100644
+--- a/Sources/Gui/UI/Settings/PreferencePanels.cpp
++++ b/Sources/Gui/UI/Settings/PreferencePanels.cpp
+@@ -178,6 +178,12 @@ namespace spades {
+ 			l.AddToggleField("Carregar props", "cg_bsCarry");
+ 			l.AddControl("Pegar/soltar prop", "cg_bsKeyGrab");
+ 
++			l.AddHeading("Glory kills");
++			l.AddToggleField("Glory kills", "cg_bsGloryKills");
++			l.AddHelp("Desligado, o inimigo morto cai direto.");
++			l.AddToggleField("Efeitos de câmera", "cg_bsGloryCamera");
++			l.AddHelp("Zoom, inclinação, borrão e tremor nos golpes.");
++
+ 			l.AddHeading("Taunts");
+ 			l.AddToggleField("Taunts e emotes", "cg_bsTaunts");
+ 			const auto chosen = [](int id) {
