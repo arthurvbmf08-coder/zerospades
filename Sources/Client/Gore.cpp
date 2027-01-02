@@ -35,6 +35,33 @@ namespace spades {
 					return VoxelModel::LoadKV6(*stream);
 				}
 
+				/**
+				 * Olhos fechados; com `wink`, só a metade esquerda do personagem (x alto
+				 * no modelo, que é desenhado espelhado) vem de `closedPath`.
+				 */
+				Handle<VoxelModel> LoadClosedEyes(const std::string& path,
+				                                  const std::string& closedPath, bool wink) {
+					Handle<VoxelModel> closed = LoadModel(closedPath);
+					if (!wink)
+						return closed;
+					Handle<VoxelModel> open = LoadModel(path);
+					if (open->GetWidth() != closed->GetWidth() ||
+					    open->GetHeight() != closed->GetHeight() ||
+					    open->GetDepth() != closed->GetDepth())
+						return open;
+					auto out = Handle<VoxelModel>::New(open->GetWidth(), open->GetHeight(),
+					                                   open->GetDepth());
+					for (int x = 0; x < open->GetWidth(); x++)
+						for (int y = 0; y < open->GetHeight(); y++)
+							for (int z = 0; z < open->GetDepth(); z++) {
+								VoxelModel& src = x >= open->GetWidth() / 2 ? *closed : *open;
+								if (src.IsSolid(x, y, z))
+									out->SetSolid(x, y, z, src.GetColor(x, y, z));
+							}
+					out->SetOrigin(open->GetOrigin());
+					return out;
+				}
+
 				/** Finds the voxel the mark belongs to; returns its index in the model. */
 				int PlaceWound(Wound& w, VoxelModel& m, const Matrix4& matrix, const AABB3& bounds) {
 					const Vector3 size = MakeVector3(static_cast<float>(m.GetWidth()),
@@ -168,7 +195,7 @@ namespace spades {
 
 			void RenderWounded(IRenderer& r, IModel& model, const ModelRenderParam& param,
 			                   const std::string& path, std::vector<Wound>* wounds, int partMask,
-			                   int bloodLevel, BloodArea area, const std::string& blinkPath) {
+			                   int bloodLevel, BloodArea area, const std::string& blinkPath, bool wink) {
 				IModel* drawn = &model;
 				Handle<IModel> closed;
 				if ((int)cg_bsGoreLevel < 2)
@@ -212,7 +239,7 @@ namespace spades {
 								[](const Carving& a, const Carving& b) { return a.hole < b.hole; });
 
 							std::string key = path + "|" + std::to_string(static_cast<int>(area)) + "|"
-								+ std::to_string(bloodLevel) + "|" + blinkPath;
+								+ std::to_string(bloodLevel) + "|" + blinkPath + (wink ? "|wink" : "");
 							for (const Carving& c : carvings) {
 								key += ":" + std::to_string(c.x) + "," + std::to_string(c.y) + ","
 									+ std::to_string(c.z) + "," + std::to_string(c.hole);
@@ -230,7 +257,7 @@ namespace spades {
 								Carve(*m, carvings);
 								if (!blinkPath.empty()) {
 									Handle<VoxelModel> open = LoadModel(path);
-									Handle<VoxelModel> blink = LoadModel(blinkPath);
+									Handle<VoxelModel> blink = LoadClosedEyes(path, blinkPath, wink);
 									if (bloodLevel > 0) {
 										Stain(*open, area, bloodLevel);
 										Stain(*blink, area, bloodLevel);
@@ -250,11 +277,28 @@ namespace spades {
 				if (!carved) {
 					// sem ferimentos, o modelo piscando é desenhado inteiro
 					const std::string& look = blinkPath.empty() ? path : blinkPath;
-					if (!blinkPath.empty()) {
+					if (wink && !blinkPath.empty()) {
+						const std::string key = blinkPath + "|wink|" +
+						                        std::to_string(static_cast<int>(area)) + "|" +
+						                        std::to_string(bloodLevel);
+						Handle<IModel>& cached = woundedModels[key];
+						if (!cached) {
+							try {
+								Handle<VoxelModel> m = LoadClosedEyes(path, blinkPath, true);
+								if (bloodLevel > 0)
+									Stain(*m, area, bloodLevel);
+								cached = r.CreateModel(*m);
+							} catch (const std::exception&) {
+								// sem o modelo, fica de olhos abertos
+							}
+						}
+						if (cached)
+							drawn = cached.GetPointerOrNull();
+					} else if (!blinkPath.empty()) {
 						closed = r.RegisterModel(blinkPath.c_str());
 						drawn = closed.GetPointerOrNull();
 					}
-					if (bloodLevel > 0) {
+					if (bloodLevel > 0 && !wink) {
 						Handle<IModel> stained = GetBloodyModel(r, look, area, bloodLevel);
 						if (stained)
 							drawn = stained.GetPointerOrNull(); // the cache keeps it alive

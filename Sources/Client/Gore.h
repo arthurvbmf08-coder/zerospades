@@ -60,12 +60,13 @@ namespace spades {
 			 * Draws the body part model loaded from `path`, with the marks of the parts in
 			 * `partMask` (bits of `Wound::Part`) painted on it. `wounds` may be null.
 			 * `blinkPath`, se não for vazio, é a versão de olhos fechados a desenhar;
-			 * os ferimentos continuam calculados sobre `path`.
+			 * os ferimentos continuam calculados sobre `path`. Com `wink`, só o olho
+			 * esquerdo do personagem fecha.
 			 */
 			void RenderWounded(IRenderer&, IModel&, const ModelRenderParam&, const std::string& path,
 			                   std::vector<Wound>* wounds, int partMask, int bloodLevel = 0,
 			                   BloodArea area = BloodArea::Body,
-			                   const std::string& blinkPath = std::string());
+			                   const std::string& blinkPath = std::string(), bool wink = false);
 
 			/** Só posiciona nos voxels as marcas novas das partes em `partMask`. */
 			void PlaceWounds(IModel&, const Matrix4&, const std::string& path,

@@ -933,6 +933,7 @@ namespace spades {
 				}
 			}
 			wasAimingDownSight = aimingDownSight;
+			aimHead = Clamp(aimHead + (aimingDownSight ? dt : -dt) * 8.0F, 0.0F, 1.0F);
 
 			if (actualInput.sprint) {
 				sprintState += dt * 4.0F;
@@ -2009,9 +2010,16 @@ namespace spades {
 			Matrix4 const torso = lower
 				* Matrix4::Translate(0.0F, 0.0F, -torsoPosZ);
 
+			// BSpades: mirando, a cabeça tomba para a direita. Inclinado com Q/E ela
+			// fica reta (só o próprio jogador sabe disso: o protocolo não envia).
+			float headRoll = -0.2F * aimHead;
+			if (p.IsLocalPlayer())
+				headRoll *= 1.0F - std::min(std::fabs(client.GetLeanTilt()), 1.0F);
+
 			Matrix4 const head = torso
 				* Matrix4::Translate(0.0F, 0.0F, -headPosZ)
-				* Matrix4::Rotate(MakeVector3(1, 0, 0), pitch);
+				* Matrix4::Rotate(MakeVector3(1, 0, 0), pitch)
+				* Matrix4::Rotate(MakeVector3(0, 1, 0), headRoll);
 
 			Matrix4 const arms = torso
 				* Matrix4::Translate(0.0F, 0.0F, armsPosZ)
@@ -2074,9 +2082,10 @@ namespace spades {
 				model = renderer.RegisterModel(headPath.c_str());
 
 				param.matrix = head * scaler;
+				const bool wink = aimHead > 0.5F;
 				gore::RenderWounded(renderer, *model, param, headPath, marks, 1 << Wound::Head,
 					bloodLevel, gore::BloodArea::Body,
-					blinkLeft > 0.0F ? BlinkHeadPath(headPath) : std::string());
+					wink || blinkLeft > 0.0F ? BlinkHeadPath(headPath) : std::string(), wink);
 			}
 
 			// Headlamp, shown while the flashlight is lit

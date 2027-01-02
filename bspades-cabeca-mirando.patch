@@ -1,0 +1,170 @@
+diff --git a/Sources/Client/ClientPlayer.cpp b/Sources/Client/ClientPlayer.cpp
+index 110f4b2..f711b44 100644
+--- a/Sources/Client/ClientPlayer.cpp
++++ b/Sources/Client/ClientPlayer.cpp
+@@ -933,6 +933,7 @@ namespace spades {
+ 				}
+ 			}
+ 			wasAimingDownSight = aimingDownSight;
++			aimHead = Clamp(aimHead + (aimingDownSight ? dt : -dt) * 8.0F, 0.0F, 1.0F);
+ 
+ 			if (actualInput.sprint) {
+ 				sprintState += dt * 4.0F;
+@@ -2009,9 +2010,16 @@ namespace spades {
+ 			Matrix4 const torso = lower
+ 				* Matrix4::Translate(0.0F, 0.0F, -torsoPosZ);
+ 
++			// BSpades: mirando, a cabeça tomba para a direita. Inclinado com Q/E ela
++			// fica reta (só o próprio jogador sabe disso: o protocolo não envia).
++			float headRoll = -0.2F * aimHead;
++			if (p.IsLocalPlayer())
++				headRoll *= 1.0F - std::min(std::fabs(client.GetLeanTilt()), 1.0F);
++
+ 			Matrix4 const head = torso
+ 				* Matrix4::Translate(0.0F, 0.0F, -headPosZ)
+-				* Matrix4::Rotate(MakeVector3(1, 0, 0), pitch);
++				* Matrix4::Rotate(MakeVector3(1, 0, 0), pitch)
++				* Matrix4::Rotate(MakeVector3(0, 1, 0), headRoll);
+ 
+ 			Matrix4 const arms = torso
+ 				* Matrix4::Translate(0.0F, 0.0F, armsPosZ)
+@@ -2074,9 +2082,10 @@ namespace spades {
+ 				model = renderer.RegisterModel(headPath.c_str());
+ 
+ 				param.matrix = head * scaler;
++				const bool wink = aimHead > 0.5F;
+ 				gore::RenderWounded(renderer, *model, param, headPath, marks, 1 << Wound::Head,
+ 					bloodLevel, gore::BloodArea::Body,
+-					blinkLeft > 0.0F ? BlinkHeadPath(headPath) : std::string());
++					wink || blinkLeft > 0.0F ? BlinkHeadPath(headPath) : std::string(), wink);
+ 			}
+ 
+ 			// Headlamp, shown while the flashlight is lit
+diff --git a/Sources/Client/ClientPlayer.h b/Sources/Client/ClientPlayer.h
+index 4a32fb5..2623daf 100644
+--- a/Sources/Client/ClientPlayer.h
++++ b/Sources/Client/ClientPlayer.h
+@@ -51,6 +51,7 @@ namespace spades {
+ 
+ 			float sprintState;
+ 			float aimDownState;
++			float aimHead = 0.0F; // 0..1: cabeça na pose de mira (terceira pessoa)
+ 			float toolRaiseState;
+ 			Player::ToolType currentTool;
+ 			float time;
+diff --git a/Sources/Client/Gore.cpp b/Sources/Client/Gore.cpp
+index 5bf84c9..ce43802 100644
+--- a/Sources/Client/Gore.cpp
++++ b/Sources/Client/Gore.cpp
+@@ -35,6 +35,33 @@ namespace spades {
+ 					return VoxelModel::LoadKV6(*stream);
+ 				}
+ 
++				/**
++				 * Olhos fechados; com `wink`, só a metade esquerda do personagem (x alto
++				 * no modelo, que é desenhado espelhado) vem de `closedPath`.
++				 */
++				Handle<VoxelModel> LoadClosedEyes(const std::string& path,
++				                                  const std::string& closedPath, bool wink) {
++					Handle<VoxelModel> closed = LoadModel(closedPath);
++					if (!wink)
++						return closed;
++					Handle<VoxelModel> open = LoadModel(path);
++					if (open->GetWidth() != closed->GetWidth() ||
++					    open->GetHeight() != closed->GetHeight() ||
++					    open->GetDepth() != closed->GetDepth())
++						return open;
++					auto out = Handle<VoxelModel>::New(open->GetWidth(), open->GetHeight(),
++					                                   open->GetDepth());
++					for (int x = 0; x < open->GetWidth(); x++)
++						for (int y = 0; y < open->GetHeight(); y++)
++							for (int z = 0; z < open->GetDepth(); z++) {
++								VoxelModel& src = x >= open->GetWidth() / 2 ? *closed : *open;
++								if (src.IsSolid(x, y, z))
++									out->SetSolid(x, y, z, src.GetColor(x, y, z));
++							}
++					out->SetOrigin(open->GetOrigin());
++					return out;
++				}
++
+ 				/** Finds the voxel the mark belongs to; returns its index in the model. */
+ 				int PlaceWound(Wound& w, VoxelModel& m, const Matrix4& matrix, const AABB3& bounds) {
+ 					const Vector3 size = MakeVector3(static_cast<float>(m.GetWidth()),
+@@ -168,7 +195,7 @@ namespace spades {
+ 
+ 			void RenderWounded(IRenderer& r, IModel& model, const ModelRenderParam& param,
+ 			                   const std::string& path, std::vector<Wound>* wounds, int partMask,
+-			                   int bloodLevel, BloodArea area, const std::string& blinkPath) {
++			                   int bloodLevel, BloodArea area, const std::string& blinkPath, bool wink) {
+ 				IModel* drawn = &model;
+ 				Handle<IModel> closed;
+ 				if ((int)cg_bsGoreLevel < 2)
+@@ -212,7 +239,7 @@ namespace spades {
+ 								[](const Carving& a, const Carving& b) { return a.hole < b.hole; });
+ 
+ 							std::string key = path + "|" + std::to_string(static_cast<int>(area)) + "|"
+-								+ std::to_string(bloodLevel) + "|" + blinkPath;
++								+ std::to_string(bloodLevel) + "|" + blinkPath + (wink ? "|wink" : "");
+ 							for (const Carving& c : carvings) {
+ 								key += ":" + std::to_string(c.x) + "," + std::to_string(c.y) + ","
+ 									+ std::to_string(c.z) + "," + std::to_string(c.hole);
+@@ -230,7 +257,7 @@ namespace spades {
+ 								Carve(*m, carvings);
+ 								if (!blinkPath.empty()) {
+ 									Handle<VoxelModel> open = LoadModel(path);
+-									Handle<VoxelModel> blink = LoadModel(blinkPath);
++									Handle<VoxelModel> blink = LoadClosedEyes(path, blinkPath, wink);
+ 									if (bloodLevel > 0) {
+ 										Stain(*open, area, bloodLevel);
+ 										Stain(*blink, area, bloodLevel);
+@@ -250,11 +277,28 @@ namespace spades {
+ 				if (!carved) {
+ 					// sem ferimentos, o modelo piscando é desenhado inteiro
+ 					const std::string& look = blinkPath.empty() ? path : blinkPath;
+-					if (!blinkPath.empty()) {
++					if (wink && !blinkPath.empty()) {
++						const std::string key = blinkPath + "|wink|" +
++						                        std::to_string(static_cast<int>(area)) + "|" +
++						                        std::to_string(bloodLevel);
++						Handle<IModel>& cached = woundedModels[key];
++						if (!cached) {
++							try {
++								Handle<VoxelModel> m = LoadClosedEyes(path, blinkPath, true);
++								if (bloodLevel > 0)
++									Stain(*m, area, bloodLevel);
++								cached = r.CreateModel(*m);
++							} catch (const std::exception&) {
++								// sem o modelo, fica de olhos abertos
++							}
++						}
++						if (cached)
++							drawn = cached.GetPointerOrNull();
++					} else if (!blinkPath.empty()) {
+ 						closed = r.RegisterModel(blinkPath.c_str());
+ 						drawn = closed.GetPointerOrNull();
+ 					}
+-					if (bloodLevel > 0) {
++					if (bloodLevel > 0 && !wink) {
+ 						Handle<IModel> stained = GetBloodyModel(r, look, area, bloodLevel);
+ 						if (stained)
+ 							drawn = stained.GetPointerOrNull(); // the cache keeps it alive
+diff --git a/Sources/Client/Gore.h b/Sources/Client/Gore.h
+index b06c5a1..5d2901d 100644
+--- a/Sources/Client/Gore.h
++++ b/Sources/Client/Gore.h
+@@ -60,12 +60,13 @@ namespace spades {
+ 			 * Draws the body part model loaded from `path`, with the marks of the parts in
+ 			 * `partMask` (bits of `Wound::Part`) painted on it. `wounds` may be null.
+ 			 * `blinkPath`, se não for vazio, é a versão de olhos fechados a desenhar;
+-			 * os ferimentos continuam calculados sobre `path`.
++			 * os ferimentos continuam calculados sobre `path`. Com `wink`, só o olho
++			 * esquerdo do personagem fecha.
+ 			 */
+ 			void RenderWounded(IRenderer&, IModel&, const ModelRenderParam&, const std::string& path,
+ 			                   std::vector<Wound>* wounds, int partMask, int bloodLevel = 0,
+ 			                   BloodArea area = BloodArea::Body,
+-			                   const std::string& blinkPath = std::string());
++			                   const std::string& blinkPath = std::string(), bool wink = false);
+ 
+ 			/** Só posiciona nos voxels as marcas novas das partes em `partMask`. */
+ 			void PlaceWounds(IModel&, const Matrix4&, const std::string& path,

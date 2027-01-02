@@ -51,6 +51,7 @@ namespace spades {
 
 			float sprintState;
 			float aimDownState;
+			float aimHead = 0.0F; // 0..1: cabeça na pose de mira (terceira pessoa)
 			float toolRaiseState;
 			Player::ToolType currentTool;
 			float time;
