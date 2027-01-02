@@ -617,7 +617,7 @@ namespace spades {
 			                               const Corpse& corpse);
 			/** Sangue acumulado por jogador. */
 			std::unordered_map<int, bsgore::Dirt> dirt;
-			int GetLeanSide() const { return lean.side; }
+			float GetLeanTilt() const { return lean.tilt; }
 			bsgore::Dirt GetDirt(int playerId) const {
 				const auto it = dirt.find(playerId);
 				return it == dirt.end() ? bsgore::Dirt{} : it->second;

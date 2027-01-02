@@ -10,6 +10,8 @@ namespace spades {
 		namespace bslean {
 			constexpr float kDistance = 0.75F; // blocos; o corpo tem 0,9 de largura
 			constexpr float kRoll = 0.24F;     // radianos (~14 graus), só visual
+			constexpr float kWeaponRoll = 0.20F; // quanto a arma e os braços tombam na tela
+			constexpr float kSmooth = 10.0F;   // rapidez do movimento (menor = mais lento)
 			constexpr float kFriction = 4.0F;  // atrito do chão em Player::MovePlayer
 
 			struct State {
@@ -19,8 +21,21 @@ namespace spades {
 				float originX = 0.0F, originY = 0.0F;
 				float sideX = 0.0F, sideY = 0.0F; // "direita" ao começar
 				int side = 0;         // lado inclinado agora: -1, 0 ou 1
-				float tilt = 0.0F;    // -1 esquerda .. 1 direita (câmera)
+				float tilt = 0.0F;    // -1 esquerda .. 1 direita (câmera e arma)
+				float tiltSpeed = 0.0F;
 			};
+
+			/**
+			 * Leva o tilt até o alvo com aceleração e freada suaves (mola sem
+			 * balanço): ao trocar de lado no meio do caminho não há tranco.
+			 */
+			inline void Smooth(State& s, float target, float dt) {
+				const float x = s.tilt - target;
+				const float temp = (s.tiltSpeed + kSmooth * x) * dt;
+				const float decay = std::exp(-kSmooth * dt);
+				s.tiltSpeed = (s.tiltSpeed - kSmooth * temp) * decay;
+				s.tilt = target + (x + temp) * decay;
+			}
 
 			/**
 			 * Que tecla apertar num eixo: 1, -1 ou 0.

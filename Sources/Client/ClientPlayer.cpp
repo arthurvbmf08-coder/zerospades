@@ -27,6 +27,7 @@
 #include "Client.h"
 #include "ClientPlayer.h"
 #include "BSpadesClean.h"
+#include "BSpadesLean.h"
 #include "BSpadesInspect.h"
 #include "BSpadesSkins.h"
 #include <Core/Bitmap.h>
@@ -753,20 +754,27 @@ namespace spades {
 		}
 
 		namespace {
-			// Inclinado com Q/E, a arma vai para o lado da inclinação. A troca vale só
-			// dentro do escopo, então a preferência salva nunca é alterada.
+			// Inclinado com Q/E, a arma percorre o caminho até o lado da inclinação
+			// (e volta) junto com o tilt. A troca vale só dentro do escopo, então a
+			// preferência salva nunca é alterada.
 			class LeanHandedness {
 				std::string previous;
 				bool changed = false;
 
 			public:
-				LeanHandedness(Player& player, int leanSide) {
-					if (leanSide == 0 || !player.IsLocalPlayer() || !player.IsAlive())
+				LeanHandedness(Player& player, float tilt, float aim) {
+					const float amount = std::min(std::fabs(tilt), 1.0F);
+					if (amount < 0.001F || !player.IsLocalPlayer() || !player.IsAlive())
 						return;
-					if ((float)cg_viewWeaponSide * leanSide > 0.0F)
-						return; // já está desse lado
+					const float normal = Clamp((float)cg_viewWeaponSide, -1.0F, 1.0F);
+					float side = normal * (1.0F - amount) + (tilt < 0.0F ? -amount : amount);
+					// mirando, a arma não desliza de lado: a mira fica no centro
+					const float reach = std::fabs(side) + (1.0F - std::fabs(side)) * aim;
+					side = side < 0.0F ? -reach : reach;
+					if (std::fabs(side - normal) < 0.001F)
+						return;
 					previous = (std::string)cg_viewWeaponSide;
-					cg_viewWeaponSide = leanSide;
+					cg_viewWeaponSide = side;
 					changed = true;
 				}
 				~LeanHandedness() {
@@ -861,7 +869,7 @@ namespace spades {
 		}
 
 		void ClientPlayer::Update(float dt) {
-			const LeanHandedness hand(player, client.GetLeanSide());
+			const LeanHandedness hand(player, client.GetLeanTilt(), aimDownState);
 			time += dt;
 			UpdateBlink(dt);
 
@@ -1170,7 +1178,17 @@ namespace spades {
 				eye.z -= p * 0.06F * sp;
 			}
 
-			return Matrix4::FromAxis(-player.GetRight(), player.GetFront(), -player.GetUp(), eye);
+			Matrix4 mat =
+			  Matrix4::FromAxis(-player.GetRight(), player.GetFront(), -player.GetUp(), eye);
+
+			// BSpades: arma e braços tombam junto com a inclinação. O giro é em
+			// torno da linha de visão, então a mira continua no centro da tela.
+			// A câmera já gira kRoll; soma-se isso para o tombo aparecer na tela.
+			if (player.IsLocalPlayer() && player.IsAlive()) {
+				const float roll = client.GetLeanTilt() * (bslean::kRoll + bslean::kWeaponRoll);
+				mat = mat * Matrix4::Rotate(MakeVector3(0, 1, 0), roll);
+			}
+			return mat;
 		}
 
 		void ClientPlayer::SetSkinParameterForTool(Player::ToolType type, asIScriptObject* skin) {
@@ -2153,7 +2171,7 @@ namespace spades {
 		}
 
 		void ClientPlayer::AddToScene() {
-			const LeanHandedness hand(player, client.GetLeanSide());
+			const LeanHandedness hand(player, client.GetLeanTilt(), aimDownState);
 			SPADES_MARK_FUNCTION();
 
 			Player& p = player;
@@ -2213,7 +2231,7 @@ namespace spades {
 		}
 
 		void ClientPlayer::Draw2D() {
-			const LeanHandedness hand(player, client.GetLeanSide());
+			const LeanHandedness hand(player, client.GetLeanTilt(), aimDownState);
 			if (!ShouldRenderInThirdPersonView() && player.IsAlive() &&
 			    !client.FindEmote(player.GetId()) &&
 			    !(player.IsLocalPlayer() && client.IsEmoteCameraHeld())) {
@@ -2419,7 +2437,7 @@ namespace spades {
 		}
 
 		void ClientPlayer::FiredWeapon() {
-			const LeanHandedness hand(player, client.GetLeanSide());
+			const LeanHandedness hand(player, client.GetLeanTilt(), aimDownState);
 			Player& p = player;
 
 			// continua de olhos abertos entre um tiro e outro
@@ -2466,7 +2484,7 @@ namespace spades {
 		}
 
 		void ClientPlayer::EjectedBrass() {
-			const LeanHandedness hand(player, client.GetLeanSide());
+			const LeanHandedness hand(player, client.GetLeanTilt(), aimDownState);
 			IRenderer& renderer = client.GetRenderer();
 			IAudioDevice& audioDevice = client.GetAudioDevice();
 			Player& p = player;

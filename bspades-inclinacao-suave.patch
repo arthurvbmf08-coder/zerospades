@@ -1,0 +1,175 @@
+diff --git a/Sources/Client/BSpadesLean.h b/Sources/Client/BSpadesLean.h
+index 1ee349f..684ad5b 100644
+--- a/Sources/Client/BSpadesLean.h
++++ b/Sources/Client/BSpadesLean.h
+@@ -10,6 +10,8 @@ namespace spades {
+ 		namespace bslean {
+ 			constexpr float kDistance = 0.75F; // blocos; o corpo tem 0,9 de largura
+ 			constexpr float kRoll = 0.24F;     // radianos (~14 graus), só visual
++			constexpr float kWeaponRoll = 0.20F; // quanto a arma e os braços tombam na tela
++			constexpr float kSmooth = 10.0F;   // rapidez do movimento (menor = mais lento)
+ 			constexpr float kFriction = 4.0F;  // atrito do chão em Player::MovePlayer
+ 
+ 			struct State {
+@@ -19,9 +21,22 @@ namespace spades {
+ 				float originX = 0.0F, originY = 0.0F;
+ 				float sideX = 0.0F, sideY = 0.0F; // "direita" ao começar
+ 				int side = 0;         // lado inclinado agora: -1, 0 ou 1
+-				float tilt = 0.0F;    // -1 esquerda .. 1 direita (câmera)
++				float tilt = 0.0F;    // -1 esquerda .. 1 direita (câmera e arma)
++				float tiltSpeed = 0.0F;
+ 			};
+ 
++			/**
++			 * Leva o tilt até o alvo com aceleração e freada suaves (mola sem
++			 * balanço): ao trocar de lado no meio do caminho não há tranco.
++			 */
++			inline void Smooth(State& s, float target, float dt) {
++				const float x = s.tilt - target;
++				const float temp = (s.tiltSpeed + kSmooth * x) * dt;
++				const float decay = std::exp(-kSmooth * dt);
++				s.tiltSpeed = (s.tiltSpeed - kSmooth * temp) * decay;
++				s.tilt = target + (x + temp) * decay;
++			}
++
+ 			/**
+ 			 * Que tecla apertar num eixo: 1, -1 ou 0.
+ 			 * @param remaining distância até o alvo (blocos, com sinal)
+diff --git a/Sources/Client/Client.h b/Sources/Client/Client.h
+index 99b1bc3..b2260ca 100644
+--- a/Sources/Client/Client.h
++++ b/Sources/Client/Client.h
+@@ -617,7 +617,7 @@ namespace spades {
+ 			                               const Corpse& corpse);
+ 			/** Sangue acumulado por jogador. */
+ 			std::unordered_map<int, bsgore::Dirt> dirt;
+-			int GetLeanSide() const { return lean.side; }
++			float GetLeanTilt() const { return lean.tilt; }
+ 			bsgore::Dirt GetDirt(int playerId) const {
+ 				const auto it = dirt.find(playerId);
+ 				return it == dirt.end() ? bsgore::Dirt{} : it->second;
+diff --git a/Sources/Client/ClientPlayer.cpp b/Sources/Client/ClientPlayer.cpp
+index 969d1d4..110f4b2 100644
+--- a/Sources/Client/ClientPlayer.cpp
++++ b/Sources/Client/ClientPlayer.cpp
+@@ -27,6 +27,7 @@
+ #include "Client.h"
+ #include "ClientPlayer.h"
+ #include "BSpadesClean.h"
++#include "BSpadesLean.h"
+ #include "BSpadesInspect.h"
+ #include "BSpadesSkins.h"
+ #include <Core/Bitmap.h>
+@@ -753,20 +754,27 @@ namespace spades {
+ 		}
+ 
+ 		namespace {
+-			// Inclinado com Q/E, a arma vai para o lado da inclinação. A troca vale só
+-			// dentro do escopo, então a preferência salva nunca é alterada.
++			// Inclinado com Q/E, a arma percorre o caminho até o lado da inclinação
++			// (e volta) junto com o tilt. A troca vale só dentro do escopo, então a
++			// preferência salva nunca é alterada.
+ 			class LeanHandedness {
+ 				std::string previous;
+ 				bool changed = false;
+ 
+ 			public:
+-				LeanHandedness(Player& player, int leanSide) {
+-					if (leanSide == 0 || !player.IsLocalPlayer() || !player.IsAlive())
++				LeanHandedness(Player& player, float tilt, float aim) {
++					const float amount = std::min(std::fabs(tilt), 1.0F);
++					if (amount < 0.001F || !player.IsLocalPlayer() || !player.IsAlive())
++						return;
++					const float normal = Clamp((float)cg_viewWeaponSide, -1.0F, 1.0F);
++					float side = normal * (1.0F - amount) + (tilt < 0.0F ? -amount : amount);
++					// mirando, a arma não desliza de lado: a mira fica no centro
++					const float reach = std::fabs(side) + (1.0F - std::fabs(side)) * aim;
++					side = side < 0.0F ? -reach : reach;
++					if (std::fabs(side - normal) < 0.001F)
+ 						return;
+-					if ((float)cg_viewWeaponSide * leanSide > 0.0F)
+-						return; // já está desse lado
+ 					previous = (std::string)cg_viewWeaponSide;
+-					cg_viewWeaponSide = leanSide;
++					cg_viewWeaponSide = side;
+ 					changed = true;
+ 				}
+ 				~LeanHandedness() {
+@@ -861,7 +869,7 @@ namespace spades {
+ 		}
+ 
+ 		void ClientPlayer::Update(float dt) {
+-			const LeanHandedness hand(player, client.GetLeanSide());
++			const LeanHandedness hand(player, client.GetLeanTilt(), aimDownState);
+ 			time += dt;
+ 			UpdateBlink(dt);
+ 
+@@ -1170,7 +1178,17 @@ namespace spades {
+ 				eye.z -= p * 0.06F * sp;
+ 			}
+ 
+-			return Matrix4::FromAxis(-player.GetRight(), player.GetFront(), -player.GetUp(), eye);
++			Matrix4 mat =
++			  Matrix4::FromAxis(-player.GetRight(), player.GetFront(), -player.GetUp(), eye);
++
++			// BSpades: arma e braços tombam junto com a inclinação. O giro é em
++			// torno da linha de visão, então a mira continua no centro da tela.
++			// A câmera já gira kRoll; soma-se isso para o tombo aparecer na tela.
++			if (player.IsLocalPlayer() && player.IsAlive()) {
++				const float roll = client.GetLeanTilt() * (bslean::kRoll + bslean::kWeaponRoll);
++				mat = mat * Matrix4::Rotate(MakeVector3(0, 1, 0), roll);
++			}
++			return mat;
+ 		}
+ 
+ 		void ClientPlayer::SetSkinParameterForTool(Player::ToolType type, asIScriptObject* skin) {
+@@ -2153,7 +2171,7 @@ namespace spades {
+ 		}
+ 
+ 		void ClientPlayer::AddToScene() {
+-			const LeanHandedness hand(player, client.GetLeanSide());
++			const LeanHandedness hand(player, client.GetLeanTilt(), aimDownState);
+ 			SPADES_MARK_FUNCTION();
+ 
+ 			Player& p = player;
+@@ -2213,7 +2231,7 @@ namespace spades {
+ 		}
+ 
+ 		void ClientPlayer::Draw2D() {
+-			const LeanHandedness hand(player, client.GetLeanSide());
++			const LeanHandedness hand(player, client.GetLeanTilt(), aimDownState);
+ 			if (!ShouldRenderInThirdPersonView() && player.IsAlive() &&
+ 			    !client.FindEmote(player.GetId()) &&
+ 			    !(player.IsLocalPlayer() && client.IsEmoteCameraHeld())) {
+@@ -2419,7 +2437,7 @@ namespace spades {
+ 		}
+ 
+ 		void ClientPlayer::FiredWeapon() {
+-			const LeanHandedness hand(player, client.GetLeanSide());
++			const LeanHandedness hand(player, client.GetLeanTilt(), aimDownState);
+ 			Player& p = player;
+ 
+ 			// continua de olhos abertos entre um tiro e outro
+@@ -2466,7 +2484,7 @@ namespace spades {
+ 		}
+ 
+ 		void ClientPlayer::EjectedBrass() {
+-			const LeanHandedness hand(player, client.GetLeanSide());
++			const LeanHandedness hand(player, client.GetLeanTilt(), aimDownState);
+ 			IRenderer& renderer = client.GetRenderer();
+ 			IAudioDevice& audioDevice = client.GetAudioDevice();
+ 			Player& p = player;
+diff --git a/Sources/Client/Client_Update.cpp b/Sources/Client/Client_Update.cpp
+index e0ce5c7..4b40147 100644
+--- a/Sources/Client/Client_Update.cpp
++++ b/Sources/Client/Client_Update.cpp
+@@ -662,8 +662,7 @@ namespace spades {
+ 
+ 			lean.side = want; // a arma acompanha o lado (ver ClientPlayer)
+ 
+-			const float blend = 1.0F - expf(-12.0F * dt);
+-			lean.tilt += ((lean.active ? static_cast<float>(want) : 0.0F) - lean.tilt) * blend;
++			bslean::Smooth(lean, lean.active ? static_cast<float>(want) : 0.0F, dt);
+ 
+ 			if (!lean.active)
+ 				return;

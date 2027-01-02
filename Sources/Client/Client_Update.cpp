@@ -662,8 +662,7 @@ namespace spades {
 
 			lean.side = want; // a arma acompanha o lado (ver ClientPlayer)
 
-			const float blend = 1.0F - expf(-12.0F * dt);
-			lean.tilt += ((lean.active ? static_cast<float>(want) : 0.0F) - lean.tilt) * blend;
+			bslean::Smooth(lean, lean.active ? static_cast<float>(want) : 0.0F, dt);
 
 			if (!lean.active)
 				return;
