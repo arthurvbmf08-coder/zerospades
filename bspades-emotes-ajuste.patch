@@ -1,0 +1,26 @@
+diff --git a/Sources/Client/ClientPlayer_Emote.cpp b/Sources/Client/ClientPlayer_Emote.cpp
+index 2484970..7a3a661 100644
+--- a/Sources/Client/ClientPlayer_Emote.cpp
++++ b/Sources/Client/ClientPlayer_Emote.cpp
+@@ -225,7 +225,11 @@ namespace spades {
+ 					            aim, -chestFront);
+ 				} else {
+ 					const Vector3 aim = Dir(s.gunDir);
+-					grip = Held(Pos(s.handR) + aim * 0.1F, aim, chestUp);
++					// o topo da arma acompanha o cano no plano frente/cima: com o
++					// cano para o alto (Relaxed), o carregador fica para a frente
++					const Vector3 top = chestUp * Vector3::Dot(aim, chestFront) -
++					                    chestFront * Vector3::Dot(aim, chestUp);
++					grip = Held(Pos(s.handR) + aim * 0.1F, aim, top);
+ 				}
+ 				const Matrix4 held = grip * Matrix4::Scale(-1.0F, -1.0F, 1.0F);
+ 
+@@ -293,7 +297,7 @@ namespace spades {
+ 						                 {0, 0, 2, 5, 0, 0, 240, 240, 235},
+ 						                 {0, 0, 6, 6, 0, 0, 255, 110, 20}});
+ 					});
+-					const Vector3 pos = Pos(s.handR) + up * 0.08F;
++					const Vector3 pos = Pos(s.handR) + up * 0.02F;
+ 					draw(*cigarette, Held(pos, Dir(s.head.front), up) *
+ 					                   Matrix4::Scale(-0.055F, -0.055F, 0.055F));
+ 				}
