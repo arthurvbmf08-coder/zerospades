@@ -12,14 +12,20 @@
 DEFINE_SPADES_SETTING(cg_bsCustom, "0");
 DEFINE_SPADES_SETTING(cg_bsTheme, "1");
 
-// Personalizado: skins do próprio jogador, iguais nos dois times.
-// 0 = segue o tema; 1..N = posição no catálogo (BSpadesCatalog.h).
-DEFINE_SPADES_SETTING(cg_bsGunRifle, "0");
-DEFINE_SPADES_SETTING(cg_bsGunSMG, "0");
-DEFINE_SPADES_SETTING(cg_bsGunShotgun, "0");
-DEFINE_SPADES_SETTING(cg_bsCharRifle, "0");
-DEFINE_SPADES_SETTING(cg_bsCharSMG, "0");
-DEFINE_SPADES_SETTING(cg_bsCharShotgun, "0");
+// Personalizado: skins de cada time (A = time 0, B = time 1), valendo para todos
+// os jogadores dele. 0 = segue o tema; 1..N = posição no catálogo.
+DEFINE_SPADES_SETTING(cg_bsGunARifle, "0");
+DEFINE_SPADES_SETTING(cg_bsGunASMG, "0");
+DEFINE_SPADES_SETTING(cg_bsGunAShotgun, "0");
+DEFINE_SPADES_SETTING(cg_bsCharARifle, "0");
+DEFINE_SPADES_SETTING(cg_bsCharASMG, "0");
+DEFINE_SPADES_SETTING(cg_bsCharAShotgun, "0");
+DEFINE_SPADES_SETTING(cg_bsGunBRifle, "0");
+DEFINE_SPADES_SETTING(cg_bsGunBSMG, "0");
+DEFINE_SPADES_SETTING(cg_bsGunBShotgun, "0");
+DEFINE_SPADES_SETTING(cg_bsCharBRifle, "0");
+DEFINE_SPADES_SETTING(cg_bsCharBSMG, "0");
+DEFINE_SPADES_SETTING(cg_bsCharBShotgun, "0");
 
 namespace spades {
 	namespace client {
@@ -80,14 +86,15 @@ namespace spades {
 			return BSpadesProfileId(teamId, BSpadesThemeNumber((int)cg_bsTheme));
 		}
 
-		BSpadesBody BSpadesCharacter(int weapon, int teamId, bool local) {
+		BSpadesBody BSpadesCharacter(int weapon, int teamId) {
 			if ((teamId != 0 && teamId != 1) || weapon < 0 || weapon >= kBSpadesWeapons)
 				return {-1, weapon};
 
-			if (local && (int)cg_bsCustom != 0) {
-				const int picks[] = {(int)cg_bsCharRifle, (int)cg_bsCharSMG,
-				                     (int)cg_bsCharShotgun};
-				const int pick = picks[weapon];
+			if ((int)cg_bsCustom != 0) {
+				const int picks[2][kBSpadesWeapons] = {
+				  {(int)cg_bsCharARifle, (int)cg_bsCharASMG, (int)cg_bsCharAShotgun},
+				  {(int)cg_bsCharBRifle, (int)cg_bsCharBSMG, (int)cg_bsCharBShotgun}};
+				const int pick = picks[teamId][weapon];
 				if (pick >= 1 && pick <= kCharacterCount) {
 					const auto& skin = bscatalog::kCharacters[pick - 1];
 					// personagem de uma classe só serve para qualquer arma
@@ -102,17 +109,19 @@ namespace spades {
 			return {BSpadesSelectedBase(teamId), weapon};
 		}
 
-		int BSpadesWeaponProfile(int weapon, int teamId, bool local) {
+		int BSpadesWeaponProfile(int weapon, int teamId) {
 			if ((teamId != 0 && teamId != 1) || weapon < 0 || weapon >= kBSpadesWeapons)
 				return -1;
 
 			int profile = BSpadesSelectedBase(teamId);
-			if (local && (int)cg_bsCustom != 0) {
-				const int picks[] = {(int)cg_bsGunRifle, (int)cg_bsGunSMG, (int)cg_bsGunShotgun};
+			if ((int)cg_bsCustom != 0) {
+				const int picks[2][kBSpadesWeapons] = {
+				  {(int)cg_bsGunARifle, (int)cg_bsGunASMG, (int)cg_bsGunAShotgun},
+				  {(int)cg_bsGunBRifle, (int)cg_bsGunBSMG, (int)cg_bsGunBShotgun}};
 				int count = 0;
 				const bscatalog::Gun* list = GunList(weapon, count);
-				if (picks[weapon] >= 1 && picks[weapon] <= count)
-					profile = list[picks[weapon] - 1].profile;
+				if (picks[teamId][weapon] >= 1 && picks[teamId][weapon] <= count)
+					profile = list[picks[teamId][weapon] - 1].profile;
 			}
 			return (BSpadesIsSlot(profile) && !SlotHasWeapon(profile, weapon))
 			         ? BSpadesProfileId(profile / kBSpadesProfiles, 1)

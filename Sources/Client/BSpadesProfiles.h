@@ -21,17 +21,16 @@ namespace spades {
 		};
 
 		/**
-		 * Personagem de quem usa `weapon` no time `teamId`. O modo Custom vale só
-		 * para o jogador local (`local`); os outros seguem o tema. Perfil -1 se o
-		 * time ou a arma não tiverem perfil.
+		 * Personagem de quem usa `weapon` no time `teamId` (no Custom, a escolha
+		 * desse time). Perfil -1 se o time ou a arma não tiverem perfil.
 		 */
-		BSpadesBody BSpadesCharacter(int weapon, int teamId, bool local);
+		BSpadesBody BSpadesCharacter(int weapon, int teamId);
 
 		/**
 		 * ID do perfil da arma `weapon`, com a mesma regra. Um espaço sem modelo
 		 * para essa arma cai no P1 do time de origem. -1 se não for um time.
 		 */
-		int BSpadesWeaponProfile(int weapon, int teamId, bool local);
+		int BSpadesWeaponProfile(int weapon, int teamId);
 
 		/** Pasta de um espaço: "Profiles/Team<A|B>/P<n>/". */
 		std::string BSpadesSlotDir(int profile);

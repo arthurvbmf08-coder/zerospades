@@ -1,0 +1,443 @@
+diff --git a/Sources/Client/BSpadesProfiles.cpp b/Sources/Client/BSpadesProfiles.cpp
+index 874fb92..622893e 100644
+--- a/Sources/Client/BSpadesProfiles.cpp
++++ b/Sources/Client/BSpadesProfiles.cpp
+@@ -12,14 +12,20 @@
+ DEFINE_SPADES_SETTING(cg_bsCustom, "0");
+ DEFINE_SPADES_SETTING(cg_bsTheme, "1");
+ 
+-// Personalizado: skins do próprio jogador, iguais nos dois times.
+-// 0 = segue o tema; 1..N = posição no catálogo (BSpadesCatalog.h).
+-DEFINE_SPADES_SETTING(cg_bsGunRifle, "0");
+-DEFINE_SPADES_SETTING(cg_bsGunSMG, "0");
+-DEFINE_SPADES_SETTING(cg_bsGunShotgun, "0");
+-DEFINE_SPADES_SETTING(cg_bsCharRifle, "0");
+-DEFINE_SPADES_SETTING(cg_bsCharSMG, "0");
+-DEFINE_SPADES_SETTING(cg_bsCharShotgun, "0");
++// Personalizado: skins de cada time (A = time 0, B = time 1), valendo para todos
++// os jogadores dele. 0 = segue o tema; 1..N = posição no catálogo.
++DEFINE_SPADES_SETTING(cg_bsGunARifle, "0");
++DEFINE_SPADES_SETTING(cg_bsGunASMG, "0");
++DEFINE_SPADES_SETTING(cg_bsGunAShotgun, "0");
++DEFINE_SPADES_SETTING(cg_bsCharARifle, "0");
++DEFINE_SPADES_SETTING(cg_bsCharASMG, "0");
++DEFINE_SPADES_SETTING(cg_bsCharAShotgun, "0");
++DEFINE_SPADES_SETTING(cg_bsGunBRifle, "0");
++DEFINE_SPADES_SETTING(cg_bsGunBSMG, "0");
++DEFINE_SPADES_SETTING(cg_bsGunBShotgun, "0");
++DEFINE_SPADES_SETTING(cg_bsCharBRifle, "0");
++DEFINE_SPADES_SETTING(cg_bsCharBSMG, "0");
++DEFINE_SPADES_SETTING(cg_bsCharBShotgun, "0");
+ 
+ namespace spades {
+ 	namespace client {
+@@ -80,14 +86,15 @@ namespace spades {
+ 			return BSpadesProfileId(teamId, BSpadesThemeNumber((int)cg_bsTheme));
+ 		}
+ 
+-		BSpadesBody BSpadesCharacter(int weapon, int teamId, bool local) {
++		BSpadesBody BSpadesCharacter(int weapon, int teamId) {
+ 			if ((teamId != 0 && teamId != 1) || weapon < 0 || weapon >= kBSpadesWeapons)
+ 				return {-1, weapon};
+ 
+-			if (local && (int)cg_bsCustom != 0) {
+-				const int picks[] = {(int)cg_bsCharRifle, (int)cg_bsCharSMG,
+-				                     (int)cg_bsCharShotgun};
+-				const int pick = picks[weapon];
++			if ((int)cg_bsCustom != 0) {
++				const int picks[2][kBSpadesWeapons] = {
++				  {(int)cg_bsCharARifle, (int)cg_bsCharASMG, (int)cg_bsCharAShotgun},
++				  {(int)cg_bsCharBRifle, (int)cg_bsCharBSMG, (int)cg_bsCharBShotgun}};
++				const int pick = picks[teamId][weapon];
+ 				if (pick >= 1 && pick <= kCharacterCount) {
+ 					const auto& skin = bscatalog::kCharacters[pick - 1];
+ 					// personagem de uma classe só serve para qualquer arma
+@@ -102,17 +109,19 @@ namespace spades {
+ 			return {BSpadesSelectedBase(teamId), weapon};
+ 		}
+ 
+-		int BSpadesWeaponProfile(int weapon, int teamId, bool local) {
++		int BSpadesWeaponProfile(int weapon, int teamId) {
+ 			if ((teamId != 0 && teamId != 1) || weapon < 0 || weapon >= kBSpadesWeapons)
+ 				return -1;
+ 
+ 			int profile = BSpadesSelectedBase(teamId);
+-			if (local && (int)cg_bsCustom != 0) {
+-				const int picks[] = {(int)cg_bsGunRifle, (int)cg_bsGunSMG, (int)cg_bsGunShotgun};
++			if ((int)cg_bsCustom != 0) {
++				const int picks[2][kBSpadesWeapons] = {
++				  {(int)cg_bsGunARifle, (int)cg_bsGunASMG, (int)cg_bsGunAShotgun},
++				  {(int)cg_bsGunBRifle, (int)cg_bsGunBSMG, (int)cg_bsGunBShotgun}};
+ 				int count = 0;
+ 				const bscatalog::Gun* list = GunList(weapon, count);
+-				if (picks[weapon] >= 1 && picks[weapon] <= count)
+-					profile = list[picks[weapon] - 1].profile;
++				if (picks[teamId][weapon] >= 1 && picks[teamId][weapon] <= count)
++					profile = list[picks[teamId][weapon] - 1].profile;
+ 			}
+ 			return (BSpadesIsSlot(profile) && !SlotHasWeapon(profile, weapon))
+ 			         ? BSpadesProfileId(profile / kBSpadesProfiles, 1)
+diff --git a/Sources/Client/BSpadesProfiles.h b/Sources/Client/BSpadesProfiles.h
+index 1bfaeca..6a2ee6b 100644
+--- a/Sources/Client/BSpadesProfiles.h
++++ b/Sources/Client/BSpadesProfiles.h
+@@ -21,17 +21,16 @@ namespace spades {
+ 		};
+ 
+ 		/**
+-		 * Personagem de quem usa `weapon` no time `teamId`. O modo Custom vale só
+-		 * para o jogador local (`local`); os outros seguem o tema. Perfil -1 se o
+-		 * time ou a arma não tiverem perfil.
++		 * Personagem de quem usa `weapon` no time `teamId` (no Custom, a escolha
++		 * desse time). Perfil -1 se o time ou a arma não tiverem perfil.
+ 		 */
+-		BSpadesBody BSpadesCharacter(int weapon, int teamId, bool local);
++		BSpadesBody BSpadesCharacter(int weapon, int teamId);
+ 
+ 		/**
+ 		 * ID do perfil da arma `weapon`, com a mesma regra. Um espaço sem modelo
+ 		 * para essa arma cai no P1 do time de origem. -1 se não for um time.
+ 		 */
+-		int BSpadesWeaponProfile(int weapon, int teamId, bool local);
++		int BSpadesWeaponProfile(int weapon, int teamId);
+ 
+ 		/** Pasta de um espaço: "Profiles/Team<A|B>/P<n>/". */
+ 		std::string BSpadesSlotDir(int profile);
+diff --git a/Sources/Client/ClientPlayer.cpp b/Sources/Client/ClientPlayer.cpp
+index ad7eb74..110f4b2 100644
+--- a/Sources/Client/ClientPlayer.cpp
++++ b/Sources/Client/ClientPlayer.cpp
+@@ -786,7 +786,7 @@ namespace spades {
+ 
+ 		void ClientPlayer::CreateSkins() {
+ 			const int weapon = WeaponIndex(player.GetWeaponType());
+-			skinWeaponProfile = BSpadesWeaponProfile(weapon, player.GetTeamId(), player.IsLocalPlayer());
++			skinWeaponProfile = BSpadesWeaponProfile(weapon, player.GetTeamId());
+ 			skinBaseProfile = BSpadesBaseProfile(player.GetTeamId());
+ 
+ 			auto create = [&](int tool, bool view) {
+@@ -883,7 +883,7 @@ namespace spades {
+ 			// jogadores fora da tela também precisam do perfil certo (sons de tiro)
+ 			{
+ 				const int profile = BSpadesWeaponProfile(WeaponIndex(player.GetWeaponType()),
+-				                                         player.GetTeamId(), player.IsLocalPlayer());
++				                                         player.GetTeamId());
+ 				if (profile != skinWeaponProfile ||
+ 				    BSpadesBaseProfile(player.GetTeamId()) != skinBaseProfile) {
+ 					ReleaseSkins();
+@@ -1274,7 +1274,7 @@ namespace spades {
+ 				// nas armas, a skin recebe o perfil escolhido em vez do time
+ 				int skinTeam = player.GetTeamId();
+ 				if (skin == weaponSkin || skin == weaponViewSkin)
+-					skinTeam = BSpadesWeaponProfile(WeaponIndex(player.GetWeaponType()), skinTeam, player.IsLocalPlayer());
++					skinTeam = BSpadesWeaponProfile(WeaponIndex(player.GetWeaponType()), skinTeam);
+ 				SetSkinTeamId(skin, skinTeam);
+ 
+ 				interface.SetRaiseState(player.IsLocalPlayer() ? raiseState : 1.0F);
+@@ -1753,27 +1753,27 @@ namespace spades {
+ 				Handle<IModel> stained;
+ 				if (bloodLevel > 0)
+ 					stained = gore::GetBloodyModel(
+-					  renderer, TeamModelFile(modelPath, file, p.GetTeamId(), player.IsLocalPlayer()), area, bloodLevel);
++					  renderer, TeamModelFile(modelPath, file, p.GetTeamId()), area, bloodLevel);
+ 				renderer.RenderModel(stained ? *stained : m, param);
+ 			};
+ 
+ 			// Legs and Torso
+ 			if (!cg_hideBody) {
+ 				model = inp.crouch
+-					? renderer.RegisterModel((TeamModelFile(modelPath, "LegCrouch.kv6", p.GetTeamId(), player.IsLocalPlayer())).c_str())
+-					: renderer.RegisterModel((TeamModelFile(modelPath, "Leg.kv6", p.GetTeamId(), player.IsLocalPlayer())).c_str());
++					? renderer.RegisterModel((TeamModelFile(modelPath, "LegCrouch.kv6", p.GetTeamId())).c_str())
++					: renderer.RegisterModel((TeamModelFile(modelPath, "Leg.kv6", p.GetTeamId())).c_str());
+ 				param.matrix = legLeft * scaler;
+ 				renderStained(*model, inp.crouch ? "LegCrouch.kv6" : "Leg.kv6", gore::BloodArea::Body);
+ 
+ 				model = inp.crouch
+-					? renderer.RegisterModel((TeamModelFile(modelPath, "LegRightCrouch.kv6", p.GetTeamId(), player.IsLocalPlayer())).c_str())
+-					: renderer.RegisterModel((TeamModelFile(modelPath, "LegRight.kv6", p.GetTeamId(), player.IsLocalPlayer())).c_str());
++					? renderer.RegisterModel((TeamModelFile(modelPath, "LegRightCrouch.kv6", p.GetTeamId())).c_str())
++					: renderer.RegisterModel((TeamModelFile(modelPath, "LegRight.kv6", p.GetTeamId())).c_str());
+ 				param.matrix = legRight * scaler;
+ 				renderStained(*model, inp.crouch ? "LegRightCrouch.kv6" : "LegRight.kv6", gore::BloodArea::Body);
+ 
+ 				model = inp.crouch
+-					? renderer.RegisterModel((TeamModelFile(modelPath, "TorsoCrouch.kv6", p.GetTeamId(), player.IsLocalPlayer())).c_str())
+-					: renderer.RegisterModel((TeamModelFile(modelPath, "Torso.kv6", p.GetTeamId(), player.IsLocalPlayer())).c_str());
++					? renderer.RegisterModel((TeamModelFile(modelPath, "TorsoCrouch.kv6", p.GetTeamId())).c_str())
++					: renderer.RegisterModel((TeamModelFile(modelPath, "Torso.kv6", p.GetTeamId())).c_str());
+ 				param.matrix = torso * scaler;
+ 				renderStained(*model, inp.crouch ? "TorsoCrouch.kv6" : "Torso.kv6", gore::BloodArea::Body);
+ 			}
+@@ -1797,10 +1797,10 @@ namespace spades {
+ 				const float leftHandSqr = hands[0].GetSquaredLength();
+ 				const float rightHandSqr = hands[1].GetSquaredLength();
+ 				if (leftHandSqr > 0.01F || rightHandSqr > 0.01F) {
+-					Handle<IModel> armModel = renderer.RegisterModel((TeamModelFile(modelPath, "Arm.kv6", p.GetTeamId(), player.IsLocalPlayer())).c_str());
+-					Handle<IModel> upperModel = renderer.RegisterModel((TeamModelFile(modelPath, "UpperArm.kv6", p.GetTeamId(), player.IsLocalPlayer())).c_str());
+-					Handle<IModel> armRightModel = renderer.RegisterModel((TeamModelFile(modelPath, "ArmRight.kv6", p.GetTeamId(), player.IsLocalPlayer())).c_str());
+-					Handle<IModel> upperRightModel = renderer.RegisterModel((TeamModelFile(modelPath, "UpperArmRight.kv6", p.GetTeamId(), player.IsLocalPlayer())).c_str());
++					Handle<IModel> armModel = renderer.RegisterModel((TeamModelFile(modelPath, "Arm.kv6", p.GetTeamId())).c_str());
++					Handle<IModel> upperModel = renderer.RegisterModel((TeamModelFile(modelPath, "UpperArm.kv6", p.GetTeamId())).c_str());
++					Handle<IModel> armRightModel = renderer.RegisterModel((TeamModelFile(modelPath, "ArmRight.kv6", p.GetTeamId())).c_str());
++					Handle<IModel> upperRightModel = renderer.RegisterModel((TeamModelFile(modelPath, "UpperArmRight.kv6", p.GetTeamId())).c_str());
+ 
+ 					// manual adjustment
+ 					Vector3 trans = MakeVector3(0, 0, 0);
+@@ -1884,7 +1884,7 @@ namespace spades {
+ 
+ 			if (!p.IsAlive()) {
+ 				if (!cg_ragdoll) {
+-					model = renderer.RegisterModel((TeamModelFile(modelPath, "Dead.kv6", p.GetTeamId(), player.IsLocalPlayer())).c_str());
++					model = renderer.RegisterModel((TeamModelFile(modelPath, "Dead.kv6", p.GetTeamId())).c_str());
+ 					param.matrix = Matrix4::FromAxis(-right, front2D, -up, p.GetEye());
+ 					param.matrix = param.matrix * Matrix4::Translate(0.0F, 0.0F, -0.1F);
+ 					param.matrix = param.matrix * Matrix4::Scale(0.1F);
+@@ -2030,47 +2030,47 @@ namespace spades {
+ 			// Legs
+ 			{
+ 				model = inp.crouch
+-					? renderer.RegisterModel((TeamModelFile(modelPath, "LegCrouch.kv6", p.GetTeamId(), player.IsLocalPlayer())).c_str())
+-					: renderer.RegisterModel((TeamModelFile(modelPath, "Leg.kv6", p.GetTeamId(), player.IsLocalPlayer())).c_str());
++					? renderer.RegisterModel((TeamModelFile(modelPath, "LegCrouch.kv6", p.GetTeamId())).c_str())
++					: renderer.RegisterModel((TeamModelFile(modelPath, "Leg.kv6", p.GetTeamId())).c_str());
+ 
+ 				param.matrix = legLeft * scaler;
+ 				gore::RenderWounded(renderer, *model, param,
+-					TeamModelFile(modelPath, (inp.crouch ? "LegCrouch.kv6" : "Leg.kv6"), p.GetTeamId(), player.IsLocalPlayer()), marks, 1 << Wound::LegLeft, bloodLevel);
++					TeamModelFile(modelPath, (inp.crouch ? "LegCrouch.kv6" : "Leg.kv6"), p.GetTeamId()), marks, 1 << Wound::LegLeft, bloodLevel);
+ 
+ 				model = inp.crouch
+-					? renderer.RegisterModel((TeamModelFile(modelPath, "LegRightCrouch.kv6", p.GetTeamId(), player.IsLocalPlayer())).c_str())
+-					: renderer.RegisterModel((TeamModelFile(modelPath, "LegRight.kv6", p.GetTeamId(), player.IsLocalPlayer())).c_str());
++					? renderer.RegisterModel((TeamModelFile(modelPath, "LegRightCrouch.kv6", p.GetTeamId())).c_str())
++					: renderer.RegisterModel((TeamModelFile(modelPath, "LegRight.kv6", p.GetTeamId())).c_str());
+ 
+ 				param.matrix = legRight * scaler;
+ 				gore::RenderWounded(renderer, *model, param,
+-					TeamModelFile(modelPath, (inp.crouch ? "LegRightCrouch.kv6" : "LegRight.kv6"), p.GetTeamId(), player.IsLocalPlayer()), marks, 1 << Wound::LegRight, bloodLevel);
++					TeamModelFile(modelPath, (inp.crouch ? "LegRightCrouch.kv6" : "LegRight.kv6"), p.GetTeamId()), marks, 1 << Wound::LegRight, bloodLevel);
+ 			}
+ 
+ 			// Torso
+ 			{
+ 				model = inp.crouch
+-					? renderer.RegisterModel((TeamModelFile(modelPath, "TorsoCrouch.kv6", p.GetTeamId(), player.IsLocalPlayer())).c_str())
+-					: renderer.RegisterModel((TeamModelFile(modelPath, "Torso.kv6", p.GetTeamId(), player.IsLocalPlayer())).c_str());
++					? renderer.RegisterModel((TeamModelFile(modelPath, "TorsoCrouch.kv6", p.GetTeamId())).c_str())
++					: renderer.RegisterModel((TeamModelFile(modelPath, "Torso.kv6", p.GetTeamId())).c_str());
+ 
+ 				param.matrix = torso * scaler;
+ 				gore::RenderWounded(renderer, *model, param,
+-					TeamModelFile(modelPath, (inp.crouch ? "TorsoCrouch.kv6" : "Torso.kv6"), p.GetTeamId(), player.IsLocalPlayer()), marks, 1 << Wound::Torso, bloodLevel);
++					TeamModelFile(modelPath, (inp.crouch ? "TorsoCrouch.kv6" : "Torso.kv6"), p.GetTeamId()), marks, 1 << Wound::Torso, bloodLevel);
+ 			}
+ 
+ 			// Arms
+ 			{
+-				model = renderer.RegisterModel((TeamModelFile(modelPath, "Arms.kv6", p.GetTeamId(), player.IsLocalPlayer())).c_str());
++				model = renderer.RegisterModel((TeamModelFile(modelPath, "Arms.kv6", p.GetTeamId())).c_str());
+ 
+ 				param.matrix = arms * scaler;
+ 				gore::RenderWounded(renderer, *model, param,
+-					TeamModelFile(modelPath, "Arms.kv6", p.GetTeamId(), player.IsLocalPlayer()), marks,
++					TeamModelFile(modelPath, "Arms.kv6", p.GetTeamId()), marks,
+ 					(1 << Wound::ArmRight) | (1 << Wound::ArmLeft), bloodLevel,
+ 					gore::BloodArea::Hand);
+ 			}
+ 
+ 			// Head
+ 			{
+-				const std::string headPath = TeamModelFile(modelPath, "Head.kv6", p.GetTeamId(), player.IsLocalPlayer());
++				const std::string headPath = TeamModelFile(modelPath, "Head.kv6", p.GetTeamId());
+ 				model = renderer.RegisterModel(headPath.c_str());
+ 
+ 				param.matrix = head * scaler;
+diff --git a/Sources/Client/ClientPlayer_Emote.cpp b/Sources/Client/ClientPlayer_Emote.cpp
+index 40e2f92..2484970 100644
+--- a/Sources/Client/ClientPlayer_Emote.cpp
++++ b/Sources/Client/ClientPlayer_Emote.cpp
+@@ -148,7 +148,7 @@ namespace spades {
+ 
+ 			// tronco
+ 			{
+-				const std::string path = TeamModelFile(modelPath, "Torso.kv6", team, player.IsLocalPlayer());
++				const std::string path = TeamModelFile(modelPath, "Torso.kv6", team);
+ 				auto model = renderer.RegisterModel(path.c_str());
+ 				param.matrix = torso * scaler;
+ 				gore::RenderWounded(renderer, *model, param, path, marks, 1 << Wound::Torso,
+@@ -157,7 +157,7 @@ namespace spades {
+ 
+ 			// cabeça (a própria não é desenhada em primeira pessoa)
+ 			if (!firstPerson) {
+-				const std::string path = TeamModelFile(modelPath, "Head.kv6", team, player.IsLocalPlayer());
++				const std::string path = TeamModelFile(modelPath, "Head.kv6", team);
+ 				const std::string closed = BlinkHeadPath(path);
+ 				const bool wink = emote->id == emotes::Flirt && t > 0.85F && t < 1.6F;
+ 				if (wink && !closed.empty()) {
+@@ -177,7 +177,7 @@ namespace spades {
+ 			// braços e pernas, em duas partes cada
+ 			const auto segment = [&](const std::string& file, bool lower, const emotes::V& from,
+ 			                         const emotes::V& to, bool arm) {
+-				const std::string path = TeamModelFile(modelPath, file, team, player.IsLocalPlayer());
++				const std::string path = TeamModelFile(modelPath, file, team);
+ 				auto model = cached(path + (lower ? "|lo" : "|hi"), [&] {
+ 					return MakeHalf(renderer, *LoadVoxels(path), lower);
+ 				});
+diff --git a/Sources/Client/Client_Update.cpp b/Sources/Client/Client_Update.cpp
+index 9db8c62..4b40147 100644
+--- a/Sources/Client/Client_Update.cpp
++++ b/Sources/Client/Client_Update.cpp
+@@ -1304,7 +1304,7 @@ namespace spades {
+ 
+ 			// a arma no chão usa o mesmo perfil da arma na mão
+ 			const std::string modelFile =
+-				BSpadesWeaponModel(weapon, BSpadesWeaponProfile(weapon, p.GetTeamId(), p.IsLocalPlayer()));
++				BSpadesWeaponModel(weapon, BSpadesWeaponProfile(weapon, p.GetTeamId()));
+ 
+ 			Handle<IModel> model = renderer->RegisterModel(modelFile.c_str());
+ 			Handle<IAudioChunk> bounce = audioDevice->RegisterSound("Sounds/Misc/BlockBounce.opus");
+@@ -1312,7 +1312,7 @@ namespace spades {
+ 			// derive the scale from the model's size so every model ends up the same size
+ 			// as mesmas peças vistas na primeira pessoa
+ 			auto parts = BSpadesWeaponParts(
+-			  *renderer, *audioDevice, BSpadesWeaponProfile(weapon, p.GetTeamId(), p.IsLocalPlayer()), weapon,
++			  *renderer, *audioDevice, BSpadesWeaponProfile(weapon, p.GetTeamId()), weapon,
+ 			  ConvertColorRGB(p.GetColor()));
+ 			// o carregador lateral da SMG do P5 atrapalha no chão
+ 			parts.erase(std::remove_if(parts.begin(), parts.end(),
+diff --git a/Sources/Client/Corpse.cpp b/Sources/Client/Corpse.cpp
+index ea1c1c9..e93d3b7 100644
+--- a/Sources/Client/Corpse.cpp
++++ b/Sources/Client/Corpse.cpp
+@@ -1086,7 +1086,7 @@ namespace spades {
+ 
+ 			// Torso
+ 			{
+-				model = renderer.RegisterModel((TeamModelFile(modelPath, "Torso.kv6", teamId, isLocalPlayer)).c_str());
++				model = renderer.RegisterModel((TeamModelFile(modelPath, "Torso.kv6", teamId)).c_str());
+ 
+ 				Vector3 tX, tY, tZ;
+ 				tX = ((tX1 + tX2) * 0.5F).Normalize();
+@@ -1096,7 +1096,7 @@ namespace spades {
+ 				torso = Matrix4::FromAxis(tX, -tZ, -tY, center);
+ 
+ 				param.matrix = torso * scaler * Matrix4::Scale(-1, -1, 1); // rotate
+-				draw(*model, TeamModelFile(modelPath, "Torso.kv6", teamId, isLocalPlayer), 1 << Wound::Torso);
++				draw(*model, TeamModelFile(modelPath, "Torso.kv6", teamId), 1 << Wound::Torso);
+ 			}
+ 
+ 			// Head
+@@ -1107,7 +1107,7 @@ namespace spades {
+ 				stump(center, (center - hips).Normalize());
+ 			}
+ 			if (!(missingParts & PartHead) || headGib) {
+-				const std::string headPath = TeamModelFile(modelPath, "Head.kv6", teamId, isLocalPlayer);
++				const std::string headPath = TeamModelFile(modelPath, "Head.kv6", teamId);
+ 				model = renderer.RegisterModel(headPath.c_str());
+ 
+ 				const Vector3 headBase = headGib ? headGib->n[0].pos : center;
+@@ -1163,10 +1163,10 @@ namespace spades {
+ 				const Vector3 aY = Vector3::Cross(gib ? gib->side : tX1, aZ).Normalize();
+ 				const Vector3 aX = Vector3::Cross(aY, aZ).Normalize();
+ 
+-				Handle<IModel> limb = renderer.RegisterModel((TeamModelFile(modelPath, file, teamId, isLocalPlayer)).c_str());
++				Handle<IModel> limb = renderer.RegisterModel((TeamModelFile(modelPath, file, teamId)).c_str());
+ 				param.matrix = (isArm ? Matrix4::FromAxis(aY, -aX, aZ, base)
+ 					: Matrix4::FromAxis(aX, aY, aZ, base)) * scale;
+-				draw(*limb, TeamModelFile(modelPath, file, teamId, isLocalPlayer), 1 << wound);
++				draw(*limb, TeamModelFile(modelPath, file, teamId), 1 << wound);
+ 				if (gib)
+ 					stump(base, -aZ);
+ 			};
+diff --git a/Sources/Client/TeamModels.h b/Sources/Client/TeamModels.h
+index 39c50fd..96b1f1a 100644
+--- a/Sources/Client/TeamModels.h
++++ b/Sources/Client/TeamModels.h
+@@ -55,7 +55,7 @@ namespace spades {
+ 		// `modelPath` é "Models/Player/<arma>/". Um espaço sem o arquivo usa o P1
+ 		// do próprio time; sem nenhum, o modelo base.
+ 		inline std::string TeamModelFile(const std::string& modelPath, const std::string& file,
+-		                                 int teamId, bool local) {
++		                                 int teamId) {
+ 			const std::string prefix = "Models/Player/";
+ 			if ((teamId != 0 && teamId != 1) || modelPath.compare(0, prefix.size(), prefix) != 0)
+ 				return modelPath + file;
+@@ -64,7 +64,7 @@ namespace spades {
+ 			const int weapon = rest == "Rifle/" ? BSpadesRifle
+ 				: rest == "SMG/" ? BSpadesSMG
+ 				: rest == "Shotgun/" ? BSpadesShotgun : -1;
+-			const BSpadesBody body = BSpadesCharacter(weapon, teamId, local);
++			const BSpadesBody body = BSpadesCharacter(weapon, teamId);
+ 			const int profile = body.profile; // zumbi: -1
+ 
+ 			// a skin pode vir do outro time ou da pasta de outra classe
+diff --git a/Sources/Gui/UI/Settings/PreferencePanels.cpp b/Sources/Gui/UI/Settings/PreferencePanels.cpp
+index 7cfdd0d..1124d55 100644
+--- a/Sources/Gui/UI/Settings/PreferencePanels.cpp
++++ b/Sources/Gui/UI/Settings/PreferencePanels.cpp
+@@ -135,39 +135,42 @@ namespace spades {
+ 			l.AddChoiceField(_Tr("BSpades", "Selection"), "cg_bsCustom",
+ 			                 {_Tr("BSpades", "THEME"), _Tr("BSpades", "CUSTOM")}, {0, 1});
+ 			l.AddHelp(_Tr("BSpades",
+-				"THEME: everyone uses the theme. CUSTOM: you use your own picks."));
++				"THEME: both teams use the theme. CUSTOM: each team uses its picks."));
+ 			Formatter theme;
+ 			theme.custom = [number](float v) { return client::BSpadesThemeLabel(number(v)); };
+ 			l.AddSliderField(_Tr("BSpades", "Theme"), "cg_bsTheme", 1, last, 1, theme);
+ 			l.AddHelp(_Tr("BSpades",
+ 				"Characters and weapons of both teams use this profile."));
+ 
+-			// -- personalizado: skins do jogador, por nome, em qualquer time --
++			// -- personalizado: por time, skins por nome, de qualquer origem --
+ 			const std::string themeDefault = _Tr("BSpades", "Theme default");
+-			l.AddHeading(_Tr("BSpades", "Custom: weapons"));
+ 			const char* const classes[] = {"Rifle", "SMG", "Shotgun"};
+-			for (int w = 0; w < 3; w++) {
+-				Formatter gun;
+-				gun.custom = [number, w, themeDefault](float v) {
+-					const char* name = client::BSpadesGunName(w, number(v));
++			for (const std::string team : {"A", "B"}) {
++				const std::string prefix =
++				  std::string(_Tr("BSpades", team == "A" ? "Custom: TEAM A" : "Custom: TEAM B"));
++				l.AddHeading(prefix + " - " + std::string(_Tr("BSpades", "weapons")));
++				for (int w = 0; w < 3; w++) {
++					Formatter gun;
++					gun.custom = [number, w, themeDefault](float v) {
++						const char* name = client::BSpadesGunName(w, number(v));
++						return name ? std::string(name) : themeDefault;
++					};
++					l.AddSliderField(_Tr("BSpades", classes[w]), "cg_bsGun" + team + classes[w], 0,
++					                 static_cast<float>(client::BSpadesGunCount(w)), 1, gun);
++				}
++				l.AddHeading(prefix + " - " + std::string(_Tr("BSpades", "characters")));
++				Formatter body;
++				body.custom = [number, themeDefault](float v) {
++					const char* name = client::BSpadesCharacterName(number(v));
+ 					return name ? std::string(name) : themeDefault;
+ 				};
+-				l.AddSliderField(_Tr("BSpades", classes[w]),
+-				                 std::string("cg_bsGun") + classes[w], 0,
+-				                 static_cast<float>(client::BSpadesGunCount(w)), 1, gun);
+-			}
+-			l.AddHeading(_Tr("BSpades", "Custom: characters"));
+-			Formatter body;
+-			body.custom = [number, themeDefault](float v) {
+-				const char* name = client::BSpadesCharacterName(number(v));
+-				return name ? std::string(name) : themeDefault;
+-			};
+-			for (const char* weapon : classes) {
+-				l.AddSliderField(_Tr("BSpades", weapon),
+-				                 std::string("cg_bsChar") + weapon, 0,
+-				                 static_cast<float>(client::BSpadesCharacterCount()), 1, body);
++				for (const char* weapon : classes) {
++					l.AddSliderField(_Tr("BSpades", weapon), "cg_bsChar" + team + weapon, 0,
++					                 static_cast<float>(client::BSpadesCharacterCount()), 1, body);
++				}
++				l.AddHelp(
++				  _Tr("BSpades", "Only in CUSTOM mode. The character depends on the weapon held."));
+ 			}
+-			l.AddHelp(_Tr("BSpades", "Only in CUSTOM mode. The character depends on the weapon held."));
+ 
+ 			l.AddHeading("Sangue e props");
+ 			l.AddToggleField("Poças de sangue dinâmicas", "cg_bsPoolFlow");

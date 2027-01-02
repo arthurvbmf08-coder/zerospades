@@ -786,7 +786,7 @@ namespace spades {
 
 		void ClientPlayer::CreateSkins() {
 			const int weapon = WeaponIndex(player.GetWeaponType());
-			skinWeaponProfile = BSpadesWeaponProfile(weapon, player.GetTeamId(), player.IsLocalPlayer());
+			skinWeaponProfile = BSpadesWeaponProfile(weapon, player.GetTeamId());
 			skinBaseProfile = BSpadesBaseProfile(player.GetTeamId());
 
 			auto create = [&](int tool, bool view) {
@@ -883,7 +883,7 @@ namespace spades {
 			// jogadores fora da tela também precisam do perfil certo (sons de tiro)
 			{
 				const int profile = BSpadesWeaponProfile(WeaponIndex(player.GetWeaponType()),
-				                                         player.GetTeamId(), player.IsLocalPlayer());
+				                                         player.GetTeamId());
 				if (profile != skinWeaponProfile ||
 				    BSpadesBaseProfile(player.GetTeamId()) != skinBaseProfile) {
 					ReleaseSkins();
@@ -1274,7 +1274,7 @@ namespace spades {
 				// nas armas, a skin recebe o perfil escolhido em vez do time
 				int skinTeam = player.GetTeamId();
 				if (skin == weaponSkin || skin == weaponViewSkin)
-					skinTeam = BSpadesWeaponProfile(WeaponIndex(player.GetWeaponType()), skinTeam, player.IsLocalPlayer());
+					skinTeam = BSpadesWeaponProfile(WeaponIndex(player.GetWeaponType()), skinTeam);
 				SetSkinTeamId(skin, skinTeam);
 
 				interface.SetRaiseState(player.IsLocalPlayer() ? raiseState : 1.0F);
@@ -1753,27 +1753,27 @@ namespace spades {
 				Handle<IModel> stained;
 				if (bloodLevel > 0)
 					stained = gore::GetBloodyModel(
-					  renderer, TeamModelFile(modelPath, file, p.GetTeamId(), player.IsLocalPlayer()), area, bloodLevel);
+					  renderer, TeamModelFile(modelPath, file, p.GetTeamId()), area, bloodLevel);
 				renderer.RenderModel(stained ? *stained : m, param);
 			};
 
 			// Legs and Torso
 			if (!cg_hideBody) {
 				model = inp.crouch
-					? renderer.RegisterModel((TeamModelFile(modelPath, "LegCrouch.kv6", p.GetTeamId(), player.IsLocalPlayer())).c_str())
-					: renderer.RegisterModel((TeamModelFile(modelPath, "Leg.kv6", p.GetTeamId(), player.IsLocalPlayer())).c_str());
+					? renderer.RegisterModel((TeamModelFile(modelPath, "LegCrouch.kv6", p.GetTeamId())).c_str())
+					: renderer.RegisterModel((TeamModelFile(modelPath, "Leg.kv6", p.GetTeamId())).c_str());
 				param.matrix = legLeft * scaler;
 				renderStained(*model, inp.crouch ? "LegCrouch.kv6" : "Leg.kv6", gore::BloodArea::Body);
 
 				model = inp.crouch
-					? renderer.RegisterModel((TeamModelFile(modelPath, "LegRightCrouch.kv6", p.GetTeamId(), player.IsLocalPlayer())).c_str())
-					: renderer.RegisterModel((TeamModelFile(modelPath, "LegRight.kv6", p.GetTeamId(), player.IsLocalPlayer())).c_str());
+					? renderer.RegisterModel((TeamModelFile(modelPath, "LegRightCrouch.kv6", p.GetTeamId())).c_str())
+					: renderer.RegisterModel((TeamModelFile(modelPath, "LegRight.kv6", p.GetTeamId())).c_str());
 				param.matrix = legRight * scaler;
 				renderStained(*model, inp.crouch ? "LegRightCrouch.kv6" : "LegRight.kv6", gore::BloodArea::Body);
 
 				model = inp.crouch
-					? renderer.RegisterModel((TeamModelFile(modelPath, "TorsoCrouch.kv6", p.GetTeamId(), player.IsLocalPlayer())).c_str())
-					: renderer.RegisterModel((TeamModelFile(modelPath, "Torso.kv6", p.GetTeamId(), player.IsLocalPlayer())).c_str());
+					? renderer.RegisterModel((TeamModelFile(modelPath, "TorsoCrouch.kv6", p.GetTeamId())).c_str())
+					: renderer.RegisterModel((TeamModelFile(modelPath, "Torso.kv6", p.GetTeamId())).c_str());
 				param.matrix = torso * scaler;
 				renderStained(*model, inp.crouch ? "TorsoCrouch.kv6" : "Torso.kv6", gore::BloodArea::Body);
 			}
@@ -1797,10 +1797,10 @@ namespace spades {
 				const float leftHandSqr = hands[0].GetSquaredLength();
 				const float rightHandSqr = hands[1].GetSquaredLength();
 				if (leftHandSqr > 0.01F || rightHandSqr > 0.01F) {
-					Handle<IModel> armModel = renderer.RegisterModel((TeamModelFile(modelPath, "Arm.kv6", p.GetTeamId(), player.IsLocalPlayer())).c_str());
-					Handle<IModel> upperModel = renderer.RegisterModel((TeamModelFile(modelPath, "UpperArm.kv6", p.GetTeamId(), player.IsLocalPlayer())).c_str());
-					Handle<IModel> armRightModel = renderer.RegisterModel((TeamModelFile(modelPath, "ArmRight.kv6", p.GetTeamId(), player.IsLocalPlayer())).c_str());
-					Handle<IModel> upperRightModel = renderer.RegisterModel((TeamModelFile(modelPath, "UpperArmRight.kv6", p.GetTeamId(), player.IsLocalPlayer())).c_str());
+					Handle<IModel> armModel = renderer.RegisterModel((TeamModelFile(modelPath, "Arm.kv6", p.GetTeamId())).c_str());
+					Handle<IModel> upperModel = renderer.RegisterModel((TeamModelFile(modelPath, "UpperArm.kv6", p.GetTeamId())).c_str());
+					Handle<IModel> armRightModel = renderer.RegisterModel((TeamModelFile(modelPath, "ArmRight.kv6", p.GetTeamId())).c_str());
+					Handle<IModel> upperRightModel = renderer.RegisterModel((TeamModelFile(modelPath, "UpperArmRight.kv6", p.GetTeamId())).c_str());
 
 					// manual adjustment
 					Vector3 trans = MakeVector3(0, 0, 0);
@@ -1884,7 +1884,7 @@ namespace spades {
 
 			if (!p.IsAlive()) {
 				if (!cg_ragdoll) {
-					model = renderer.RegisterModel((TeamModelFile(modelPath, "Dead.kv6", p.GetTeamId(), player.IsLocalPlayer())).c_str());
+					model = renderer.RegisterModel((TeamModelFile(modelPath, "Dead.kv6", p.GetTeamId())).c_str());
 					param.matrix = Matrix4::FromAxis(-right, front2D, -up, p.GetEye());
 					param.matrix = param.matrix * Matrix4::Translate(0.0F, 0.0F, -0.1F);
 					param.matrix = param.matrix * Matrix4::Scale(0.1F);
@@ -2030,47 +2030,47 @@ namespace spades {
 			// Legs
 			{
 				model = inp.crouch
-					? renderer.RegisterModel((TeamModelFile(modelPath, "LegCrouch.kv6", p.GetTeamId(), player.IsLocalPlayer())).c_str())
-					: renderer.RegisterModel((TeamModelFile(modelPath, "Leg.kv6", p.GetTeamId(), player.IsLocalPlayer())).c_str());
+					? renderer.RegisterModel((TeamModelFile(modelPath, "LegCrouch.kv6", p.GetTeamId())).c_str())
+					: renderer.RegisterModel((TeamModelFile(modelPath, "Leg.kv6", p.GetTeamId())).c_str());
 
 				param.matrix = legLeft * scaler;
 				gore::RenderWounded(renderer, *model, param,
-					TeamModelFile(modelPath, (inp.crouch ? "LegCrouch.kv6" : "Leg.kv6"), p.GetTeamId(), player.IsLocalPlayer()), marks, 1 << Wound::LegLeft, bloodLevel);
+					TeamModelFile(modelPath, (inp.crouch ? "LegCrouch.kv6" : "Leg.kv6"), p.GetTeamId()), marks, 1 << Wound::LegLeft, bloodLevel);
 
 				model = inp.crouch
-					? renderer.RegisterModel((TeamModelFile(modelPath, "LegRightCrouch.kv6", p.GetTeamId(), player.IsLocalPlayer())).c_str())
-					: renderer.RegisterModel((TeamModelFile(modelPath, "LegRight.kv6", p.GetTeamId(), player.IsLocalPlayer())).c_str());
+					? renderer.RegisterModel((TeamModelFile(modelPath, "LegRightCrouch.kv6", p.GetTeamId())).c_str())
+					: renderer.RegisterModel((TeamModelFile(modelPath, "LegRight.kv6", p.GetTeamId())).c_str());
 
 				param.matrix = legRight * scaler;
 				gore::RenderWounded(renderer, *model, param,
-					TeamModelFile(modelPath, (inp.crouch ? "LegRightCrouch.kv6" : "LegRight.kv6"), p.GetTeamId(), player.IsLocalPlayer()), marks, 1 << Wound::LegRight, bloodLevel);
+					TeamModelFile(modelPath, (inp.crouch ? "LegRightCrouch.kv6" : "LegRight.kv6"), p.GetTeamId()), marks, 1 << Wound::LegRight, bloodLevel);
 			}
 
 			// Torso
 			{
 				model = inp.crouch
-					? renderer.RegisterModel((TeamModelFile(modelPath, "TorsoCrouch.kv6", p.GetTeamId(), player.IsLocalPlayer())).c_str())
-					: renderer.RegisterModel((TeamModelFile(modelPath, "Torso.kv6", p.GetTeamId(), player.IsLocalPlayer())).c_str());
+					? renderer.RegisterModel((TeamModelFile(modelPath, "TorsoCrouch.kv6", p.GetTeamId())).c_str())
+					: renderer.RegisterModel((TeamModelFile(modelPath, "Torso.kv6", p.GetTeamId())).c_str());
 
 				param.matrix = torso * scaler;
 				gore::RenderWounded(renderer, *model, param,
-					TeamModelFile(modelPath, (inp.crouch ? "TorsoCrouch.kv6" : "Torso.kv6"), p.GetTeamId(), player.IsLocalPlayer()), marks, 1 << Wound::Torso, bloodLevel);
+					TeamModelFile(modelPath, (inp.crouch ? "TorsoCrouch.kv6" : "Torso.kv6"), p.GetTeamId()), marks, 1 << Wound::Torso, bloodLevel);
 			}
 
 			// Arms
 			{
-				model = renderer.RegisterModel((TeamModelFile(modelPath, "Arms.kv6", p.GetTeamId(), player.IsLocalPlayer())).c_str());
+				model = renderer.RegisterModel((TeamModelFile(modelPath, "Arms.kv6", p.GetTeamId())).c_str());
 
 				param.matrix = arms * scaler;
 				gore::RenderWounded(renderer, *model, param,
-					TeamModelFile(modelPath, "Arms.kv6", p.GetTeamId(), player.IsLocalPlayer()), marks,
+					TeamModelFile(modelPath, "Arms.kv6", p.GetTeamId()), marks,
 					(1 << Wound::ArmRight) | (1 << Wound::ArmLeft), bloodLevel,
 					gore::BloodArea::Hand);
 			}
 
 			// Head
 			{
-				const std::string headPath = TeamModelFile(modelPath, "Head.kv6", p.GetTeamId(), player.IsLocalPlayer());
+				const std::string headPath = TeamModelFile(modelPath, "Head.kv6", p.GetTeamId());
 				model = renderer.RegisterModel(headPath.c_str());
 
 				param.matrix = head * scaler;

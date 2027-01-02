@@ -55,7 +55,7 @@ namespace spades {
 		// `modelPath` é "Models/Player/<arma>/". Um espaço sem o arquivo usa o P1
 		// do próprio time; sem nenhum, o modelo base.
 		inline std::string TeamModelFile(const std::string& modelPath, const std::string& file,
-		                                 int teamId, bool local) {
+		                                 int teamId) {
 			const std::string prefix = "Models/Player/";
 			if ((teamId != 0 && teamId != 1) || modelPath.compare(0, prefix.size(), prefix) != 0)
 				return modelPath + file;
@@ -64,7 +64,7 @@ namespace spades {
 			const int weapon = rest == "Rifle/" ? BSpadesRifle
 				: rest == "SMG/" ? BSpadesSMG
 				: rest == "Shotgun/" ? BSpadesShotgun : -1;
-			const BSpadesBody body = BSpadesCharacter(weapon, teamId, local);
+			const BSpadesBody body = BSpadesCharacter(weapon, teamId);
 			const int profile = body.profile; // zumbi: -1
 
 			// a skin pode vir do outro time ou da pasta de outra classe
