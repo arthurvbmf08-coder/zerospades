@@ -4,6 +4,7 @@
 #include <Core/FileManager.h>
 #include <Core/Settings.h>
 
+#include "BSpadesCatalog.h"
 #include "BSpadesProfiles.h"
 #include "TeamModels.h"
 
@@ -11,22 +12,14 @@
 DEFINE_SPADES_SETTING(cg_bsCustom, "0");
 DEFINE_SPADES_SETTING(cg_bsTheme, "1");
 
-// Personalizado: base de cada time (A = time 0, B = time 1) e escolhas por
-// arma; nas escolhas, 0 = usa a base do time.
-DEFINE_SPADES_SETTING(cg_bsBaseA, "1");
-DEFINE_SPADES_SETTING(cg_bsBaseB, "1");
-DEFINE_SPADES_SETTING(cg_bsPickCharARifle, "0");
-DEFINE_SPADES_SETTING(cg_bsPickCharASMG, "0");
-DEFINE_SPADES_SETTING(cg_bsPickCharAShotgun, "0");
-DEFINE_SPADES_SETTING(cg_bsPickGunARifle, "0");
-DEFINE_SPADES_SETTING(cg_bsPickGunASMG, "0");
-DEFINE_SPADES_SETTING(cg_bsPickGunAShotgun, "0");
-DEFINE_SPADES_SETTING(cg_bsPickCharBRifle, "0");
-DEFINE_SPADES_SETTING(cg_bsPickCharBSMG, "0");
-DEFINE_SPADES_SETTING(cg_bsPickCharBShotgun, "0");
-DEFINE_SPADES_SETTING(cg_bsPickGunBRifle, "0");
-DEFINE_SPADES_SETTING(cg_bsPickGunBSMG, "0");
-DEFINE_SPADES_SETTING(cg_bsPickGunBShotgun, "0");
+// Personalizado: skins do próprio jogador, iguais nos dois times.
+// 0 = segue o tema; 1..N = posição no catálogo (BSpadesCatalog.h).
+DEFINE_SPADES_SETTING(cg_bsGunRifle, "0");
+DEFINE_SPADES_SETTING(cg_bsGunSMG, "0");
+DEFINE_SPADES_SETTING(cg_bsGunShotgun, "0");
+DEFINE_SPADES_SETTING(cg_bsCharRifle, "0");
+DEFINE_SPADES_SETTING(cg_bsCharSMG, "0");
+DEFINE_SPADES_SETTING(cg_bsCharShotgun, "0");
 
 namespace spades {
 	namespace client {
@@ -49,29 +42,28 @@ namespace spades {
 				         std::string::npos;
 			}
 
-			bool SlotIsEmpty(int profile) {
-				for (int w = 0; w < kBSpadesWeapons; w++) {
-					if (SlotHasWeapon(profile, w))
-						return false;
-					const std::string dir =
-					  BSpadesSlotDir(profile) + "Models/Player/" + kWeaponNames[w] + "/";
-					for (const char* file : {"Head.kv6", "Torso.kv6", "Arms.kv6", "Arm.kv6",
-					                         "Leg.kv6", "Dead.kv6"}) {
-						if (TeamFileExists(dir + file))
-							return false;
-					}
+			// nomes dos temas P1..P10 no menu
+			const char* const kThemeNames[kBSpadesProfiles] = {
+			  "BSpades Classic", "Vanilla AoS", "Tactical", "Simple Tactical", "WW1",
+			  "WW2", "Sci-Fi", "UwU", "bongripper's Theme", "User Slot"};
+
+			const bscatalog::Gun* GunList(int weapon, int& count) {
+				using namespace bscatalog;
+				switch (weapon) {
+					case BSpadesRifle:
+						count = static_cast<int>(sizeof(kRifleGuns) / sizeof(Gun));
+						return kRifleGuns;
+					case BSpadesSMG:
+						count = static_cast<int>(sizeof(kSMGGuns) / sizeof(Gun));
+						return kSMGGuns;
+					default:
+						count = static_cast<int>(sizeof(kShotgunGuns) / sizeof(Gun));
+						return kShotgunGuns;
 				}
-				return true;
 			}
 
-			// nome opcional em name.txt (primeira linha, até 24 letras)
-			std::string SlotName(int profile) {
-				const std::string path = BSpadesSlotDir(profile) + "name.txt";
-				if (!TeamFileExists(path))
-					return std::string();
-				const std::string name = FileManager::ReadAllBytes(path.c_str());
-				return name.substr(0, std::min<std::size_t>(name.find_first_of("\r\n"), 24));
-			}
+			constexpr int kCharacterCount =
+			  static_cast<int>(sizeof(bscatalog::kCharacters) / sizeof(bscatalog::Character));
 		} // namespace
 
 		std::string BSpadesSlotDir(int profile) {
@@ -85,39 +77,45 @@ namespace spades {
 		}
 
 		int BSpadesSelectedBase(int teamId) {
-			const int base = teamId == 0 ? (int)cg_bsBaseA : (int)cg_bsBaseB;
-			return BSpadesProfileId(teamId, BSpadesResolveProfile((int)cg_bsCustom != 0,
-			                                                      (int)cg_bsTheme, base, 0));
+			return BSpadesProfileId(teamId, BSpadesThemeNumber((int)cg_bsTheme));
 		}
 
-		int BSpadesCharacterProfile(int weapon, int teamId) {
+		BSpadesBody BSpadesCharacter(int weapon, int teamId, bool local) {
+			if ((teamId != 0 && teamId != 1) || weapon < 0 || weapon >= kBSpadesWeapons)
+				return {-1, weapon};
+
+			if (local && (int)cg_bsCustom != 0) {
+				const int picks[] = {(int)cg_bsCharRifle, (int)cg_bsCharSMG,
+				                     (int)cg_bsCharShotgun};
+				const int pick = picks[weapon];
+				if (pick >= 1 && pick <= kCharacterCount) {
+					const auto& skin = bscatalog::kCharacters[pick - 1];
+					// personagem de uma classe só serve para qualquer arma
+					int folder = weapon;
+					if (!(skin.classes & (1 << folder))) {
+						for (folder = 0; !(skin.classes & (1 << folder)); folder++) {
+						}
+					}
+					return {skin.profile, folder};
+				}
+			}
+			return {BSpadesSelectedBase(teamId), weapon};
+		}
+
+		int BSpadesWeaponProfile(int weapon, int teamId, bool local) {
 			if ((teamId != 0 && teamId != 1) || weapon < 0 || weapon >= kBSpadesWeapons)
 				return -1;
 
-			const int specific[2][kBSpadesWeapons] = {
-			  {(int)cg_bsPickCharARifle, (int)cg_bsPickCharASMG, (int)cg_bsPickCharAShotgun},
-			  {(int)cg_bsPickCharBRifle, (int)cg_bsPickCharBSMG, (int)cg_bsPickCharBShotgun}};
-			const int base = teamId == 0 ? (int)cg_bsBaseA : (int)cg_bsBaseB;
-
-			return BSpadesProfileId(
-			  teamId, BSpadesResolveProfile((int)cg_bsCustom != 0, (int)cg_bsTheme, base,
-			                                specific[teamId][weapon]));
-		}
-
-		int BSpadesWeaponProfile(int weapon, int teamId) {
-			if ((teamId != 0 && teamId != 1) || weapon < 0 || weapon >= kBSpadesWeapons)
-				return -1;
-
-			const int specific[2][kBSpadesWeapons] = {
-			  {(int)cg_bsPickGunARifle, (int)cg_bsPickGunASMG, (int)cg_bsPickGunAShotgun},
-			  {(int)cg_bsPickGunBRifle, (int)cg_bsPickGunBSMG, (int)cg_bsPickGunBShotgun}};
-			const int base = teamId == 0 ? (int)cg_bsBaseA : (int)cg_bsBaseB;
-
-			const int profile = BSpadesProfileId(
-			  teamId, BSpadesResolveProfile((int)cg_bsCustom != 0, (int)cg_bsTheme, base,
-			                                specific[teamId][weapon]));
+			int profile = BSpadesSelectedBase(teamId);
+			if (local && (int)cg_bsCustom != 0) {
+				const int picks[] = {(int)cg_bsGunRifle, (int)cg_bsGunSMG, (int)cg_bsGunShotgun};
+				int count = 0;
+				const bscatalog::Gun* list = GunList(weapon, count);
+				if (picks[weapon] >= 1 && picks[weapon] <= count)
+					profile = list[picks[weapon] - 1].profile;
+			}
 			return (BSpadesIsSlot(profile) && !SlotHasWeapon(profile, weapon))
-			         ? BSpadesProfileId(teamId, 1)
+			         ? BSpadesProfileId(profile / kBSpadesProfiles, 1)
 			         : profile;
 		}
 
@@ -194,43 +192,29 @@ namespace spades {
 			return false;
 		}
 
-		std::string BSpadesProfileLabel(int teamId, int number) {
-			number = std::min(std::max(number, 1), kBSpadesProfiles);
-			const std::string label = "P" + std::to_string(number) +
-			                          (teamId == 0 ? " [TEAM A]" : " [TEAM B]");
-			if (number == 1)
-				return label + " (default)";
+		int BSpadesGunCount(int weapon) {
+			int count = 0;
+			GunList(weapon, count);
+			return count;
+		}
 
-			const int profile = BSpadesProfileId(teamId, number);
-			if (SlotIsEmpty(profile))
-				return label + " (empty)";
+		const char* BSpadesGunName(int weapon, int number) {
+			int count = 0;
+			const bscatalog::Gun* list = GunList(weapon, count);
+			return (number >= 1 && number <= count) ? list[number - 1].name : nullptr;
+		}
 
-			const std::string name = SlotName(profile);
-			return name.empty() ? label : label + ": " + name;
+		int BSpadesCharacterCount() { return kCharacterCount; }
+
+		const char* BSpadesCharacterName(int number) {
+			return (number >= 1 && number <= kCharacterCount)
+			         ? bscatalog::kCharacters[number - 1].name
+			         : nullptr;
 		}
 
 		std::string BSpadesThemeLabel(int number) {
-			number = std::min(std::max(number, 1), kBSpadesProfiles);
-			const std::string label = "P" + std::to_string(number);
-			if (number == 1)
-				return label + " (default)";
-
-			const int a = BSpadesProfileId(0, number);
-			const int b = BSpadesProfileId(1, number);
-			const bool emptyA = SlotIsEmpty(a), emptyB = SlotIsEmpty(b);
-			if (emptyA && emptyB)
-				return label + " (empty)";
-			if (emptyA || emptyB)
-				return label + (emptyB ? " (TEAM A only)" : " (TEAM B only)");
-
-			const std::string nameA = SlotName(a), nameB = SlotName(b);
-			if (nameA.empty() && nameB.empty())
-				return label;
-			if (nameA == nameB || nameB.empty())
-				return label + ": " + nameA;
-			if (nameA.empty())
-				return label + ": " + nameB;
-			return label + ": " + nameA + " / " + nameB;
+			number = BSpadesThemeNumber(number);
+			return "P" + std::to_string(number) + ": " + kThemeNames[number - 1];
 		}
 	} // namespace client
 } // namespace spades

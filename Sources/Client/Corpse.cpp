@@ -1086,7 +1086,7 @@ namespace spades {
 
 			// Torso
 			{
-				model = renderer.RegisterModel((TeamModelFile(modelPath, "Torso.kv6", teamId)).c_str());
+				model = renderer.RegisterModel((TeamModelFile(modelPath, "Torso.kv6", teamId, isLocalPlayer)).c_str());
 
 				Vector3 tX, tY, tZ;
 				tX = ((tX1 + tX2) * 0.5F).Normalize();
@@ -1096,7 +1096,7 @@ namespace spades {
 				torso = Matrix4::FromAxis(tX, -tZ, -tY, center);
 
 				param.matrix = torso * scaler * Matrix4::Scale(-1, -1, 1); // rotate
-				draw(*model, TeamModelFile(modelPath, "Torso.kv6", teamId), 1 << Wound::Torso);
+				draw(*model, TeamModelFile(modelPath, "Torso.kv6", teamId, isLocalPlayer), 1 << Wound::Torso);
 			}
 
 			// Head
@@ -1107,7 +1107,7 @@ namespace spades {
 				stump(center, (center - hips).Normalize());
 			}
 			if (!(missingParts & PartHead) || headGib) {
-				const std::string headPath = TeamModelFile(modelPath, "Head.kv6", teamId);
+				const std::string headPath = TeamModelFile(modelPath, "Head.kv6", teamId, isLocalPlayer);
 				model = renderer.RegisterModel(headPath.c_str());
 
 				const Vector3 headBase = headGib ? headGib->n[0].pos : center;
@@ -1163,10 +1163,10 @@ namespace spades {
 				const Vector3 aY = Vector3::Cross(gib ? gib->side : tX1, aZ).Normalize();
 				const Vector3 aX = Vector3::Cross(aY, aZ).Normalize();
 
-				Handle<IModel> limb = renderer.RegisterModel((TeamModelFile(modelPath, file, teamId)).c_str());
+				Handle<IModel> limb = renderer.RegisterModel((TeamModelFile(modelPath, file, teamId, isLocalPlayer)).c_str());
 				param.matrix = (isArm ? Matrix4::FromAxis(aY, -aX, aZ, base)
 					: Matrix4::FromAxis(aX, aY, aZ, base)) * scale;
-				draw(*limb, TeamModelFile(modelPath, file, teamId), 1 << wound);
+				draw(*limb, TeamModelFile(modelPath, file, teamId, isLocalPlayer), 1 << wound);
 				if (gib)
 					stump(base, -aZ);
 			};

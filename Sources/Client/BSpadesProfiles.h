@@ -11,20 +11,27 @@ namespace spades {
 		// Armas na ordem das configs e das pastas.
 		enum BSpadesWeapon { BSpadesRifle = 0, BSpadesSMG, BSpadesShotgun, kBSpadesWeapons };
 
-		/** ID do perfil base do time (tema ou base personalizada). */
+		/** ID do perfil do tema para o time. */
 		int BSpadesSelectedBase(int teamId);
 
-		/**
-		 * ID do perfil (ver BSpadesProfileId) dos modelos de personagem de quem usa
-		 * `weapon` no time `teamId`. -1 se o time ou a arma não tiverem perfil.
-		 */
-		int BSpadesCharacterProfile(int weapon, int teamId);
+		/** De onde vem um personagem: perfil e pasta de classe (BSpadesWeapon). */
+		struct BSpadesBody {
+			int profile;
+			int folder;
+		};
 
 		/**
-		 * ID do perfil da arma `weapon` para o time `teamId`. Um espaço sem modelo
-		 * para essa arma cai no P1 do próprio time. -1 se não for um time.
+		 * Personagem de quem usa `weapon` no time `teamId`. O modo Custom vale só
+		 * para o jogador local (`local`); os outros seguem o tema. Perfil -1 se o
+		 * time ou a arma não tiverem perfil.
 		 */
-		int BSpadesWeaponProfile(int weapon, int teamId);
+		BSpadesBody BSpadesCharacter(int weapon, int teamId, bool local);
+
+		/**
+		 * ID do perfil da arma `weapon`, com a mesma regra. Um espaço sem modelo
+		 * para essa arma cai no P1 do time de origem. -1 se não for um time.
+		 */
+		int BSpadesWeaponProfile(int weapon, int teamId, bool local);
 
 		/** Pasta de um espaço: "Profiles/Team<A|B>/P<n>/". */
 		std::string BSpadesSlotDir(int profile);
@@ -50,8 +57,11 @@ namespace spades {
 		 */
 		bool BSpadesModelTuning(const std::string& path, Matrix4& out);
 
-		/** Texto do menu para o perfil `number` (1..10) do time `teamId`. */
-		std::string BSpadesProfileLabel(int teamId, int number);
+		/** Catálogo do modo Custom; `number` começa em 1, nullptr fora da lista. */
+		int BSpadesGunCount(int weapon);
+		const char* BSpadesGunName(int weapon, int number);
+		int BSpadesCharacterCount();
+		const char* BSpadesCharacterName(int number);
 
 		/** Texto do menu para o tema `number`, que vale para os dois times. */
 		std::string BSpadesThemeLabel(int number);

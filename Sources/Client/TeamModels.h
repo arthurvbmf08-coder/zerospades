@@ -55,24 +55,34 @@ namespace spades {
 		// `modelPath` é "Models/Player/<arma>/". Um espaço sem o arquivo usa o P1
 		// do próprio time; sem nenhum, o modelo base.
 		inline std::string TeamModelFile(const std::string& modelPath, const std::string& file,
-		                                 int teamId) {
+		                                 int teamId, bool local) {
 			const std::string prefix = "Models/Player/";
 			if ((teamId != 0 && teamId != 1) || modelPath.compare(0, prefix.size(), prefix) != 0)
 				return modelPath + file;
 
-			const std::string rest = modelPath.substr(prefix.size());
+			std::string rest = modelPath.substr(prefix.size());
 			const int weapon = rest == "Rifle/" ? BSpadesRifle
 				: rest == "SMG/" ? BSpadesSMG
 				: rest == "Shotgun/" ? BSpadesShotgun : -1;
-			const int profile = BSpadesCharacterProfile(weapon, teamId); // zumbi: -1
+			const BSpadesBody body = BSpadesCharacter(weapon, teamId, local);
+			const int profile = body.profile; // zumbi: -1
+
+			// a skin pode vir do outro time ou da pasta de outra classe
+			std::string dir = modelPath;
+			if (profile >= 0) {
+				static const char* const kFolders[] = {"Rifle/", "SMG/", "Shotgun/"};
+				teamId = profile / kBSpadesProfiles;
+				rest = kFolders[body.folder];
+				dir = prefix + rest;
+			}
 
 			std::string found;
 			if (BSpadesIsSlot(profile) &&
-			    FindTeamFile(BSpadesSlotDir(profile) + modelPath, file, found))
+			    FindTeamFile(BSpadesSlotDir(profile) + dir, file, found))
 				return found;
 
 			// P1: a pasta do padrão primeiro, depois o que vem no pak
-			if (FindTeamFile(BSpadesSlotDir(BSpadesProfileId(teamId, 1)) + modelPath, file, found))
+			if (FindTeamFile(BSpadesSlotDir(BSpadesProfileId(teamId, 1)) + dir, file, found))
 				return found;
 
 			if (FindTeamFile(prefix + (teamId == 0 ? "TeamA/" : "TeamB/") + rest, file, found))

@@ -1,0 +1,68 @@
+diff --git a/Sources/Client/BSpadesProfiles.cpp b/Sources/Client/BSpadesProfiles.cpp
+index 6851cab..874fb92 100644
+--- a/Sources/Client/BSpadesProfiles.cpp
++++ b/Sources/Client/BSpadesProfiles.cpp
+@@ -42,29 +42,10 @@ namespace spades {
+ 				         std::string::npos;
+ 			}
+ 
+-			bool SlotIsEmpty(int profile) {
+-				for (int w = 0; w < kBSpadesWeapons; w++) {
+-					if (SlotHasWeapon(profile, w))
+-						return false;
+-					const std::string dir =
+-					  BSpadesSlotDir(profile) + "Models/Player/" + kWeaponNames[w] + "/";
+-					for (const char* file : {"Head.kv6", "Torso.kv6", "Arms.kv6", "Arm.kv6",
+-					                         "Leg.kv6", "Dead.kv6"}) {
+-						if (TeamFileExists(dir + file))
+-							return false;
+-					}
+-				}
+-				return true;
+-			}
+-
+-			// nome opcional em name.txt (primeira linha, até 24 letras)
+-			std::string SlotName(int profile) {
+-				const std::string path = BSpadesSlotDir(profile) + "name.txt";
+-				if (!TeamFileExists(path))
+-					return std::string();
+-				const std::string name = FileManager::ReadAllBytes(path.c_str());
+-				return name.substr(0, std::min<std::size_t>(name.find_first_of("\r\n"), 24));
+-			}
++			// nomes dos temas P1..P10 no menu
++			const char* const kThemeNames[kBSpadesProfiles] = {
++			  "BSpades Classic", "Vanilla AoS", "Tactical", "Simple Tactical", "WW1",
++			  "WW2", "Sci-Fi", "UwU", "bongripper's Theme", "User Slot"};
+ 
+ 			const bscatalog::Gun* GunList(int weapon, int& count) {
+ 				using namespace bscatalog;
+@@ -232,27 +213,8 @@ namespace spades {
+ 		}
+ 
+ 		std::string BSpadesThemeLabel(int number) {
+-			number = std::min(std::max(number, 1), kBSpadesProfiles);
+-			const std::string label = "P" + std::to_string(number);
+-			if (number == 1)
+-				return label + " (default)";
+-
+-			const int a = BSpadesProfileId(0, number);
+-			const int b = BSpadesProfileId(1, number);
+-			const bool emptyA = SlotIsEmpty(a), emptyB = SlotIsEmpty(b);
+-			if (emptyA && emptyB)
+-				return label + " (empty)";
+-			if (emptyA || emptyB)
+-				return label + (emptyB ? " (TEAM A only)" : " (TEAM B only)");
+-
+-			const std::string nameA = SlotName(a), nameB = SlotName(b);
+-			if (nameA.empty() && nameB.empty())
+-				return label;
+-			if (nameA == nameB || nameB.empty())
+-				return label + ": " + nameA;
+-			if (nameA.empty())
+-				return label + ": " + nameB;
+-			return label + ": " + nameA + " / " + nameB;
++			number = BSpadesThemeNumber(number);
++			return "P" + std::to_string(number) + ": " + kThemeNames[number - 1];
+ 		}
+ 	} // namespace client
+ } // namespace spades

@@ -1304,7 +1304,7 @@ namespace spades {
 
 			// a arma no chão usa o mesmo perfil da arma na mão
 			const std::string modelFile =
-				BSpadesWeaponModel(weapon, BSpadesWeaponProfile(weapon, p.GetTeamId()));
+				BSpadesWeaponModel(weapon, BSpadesWeaponProfile(weapon, p.GetTeamId(), p.IsLocalPlayer()));
 
 			Handle<IModel> model = renderer->RegisterModel(modelFile.c_str());
 			Handle<IAudioChunk> bounce = audioDevice->RegisterSound("Sounds/Misc/BlockBounce.opus");
@@ -1312,7 +1312,7 @@ namespace spades {
 			// derive the scale from the model's size so every model ends up the same size
 			// as mesmas peças vistas na primeira pessoa
 			auto parts = BSpadesWeaponParts(
-			  *renderer, *audioDevice, BSpadesWeaponProfile(weapon, p.GetTeamId()), weapon,
+			  *renderer, *audioDevice, BSpadesWeaponProfile(weapon, p.GetTeamId(), p.IsLocalPlayer()), weapon,
 			  ConvertColorRGB(p.GetColor()));
 			// o carregador lateral da SMG do P5 atrapalha no chão
 			parts.erase(std::remove_if(parts.begin(), parts.end(),

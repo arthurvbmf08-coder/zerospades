@@ -135,43 +135,39 @@ namespace spades {
 			l.AddChoiceField(_Tr("BSpades", "Selection"), "cg_bsCustom",
 			                 {_Tr("BSpades", "THEME"), _Tr("BSpades", "CUSTOM")}, {0, 1});
 			l.AddHelp(_Tr("BSpades",
-				"THEME uses one profile for everything. CUSTOM uses the choices below."));
+				"THEME: everyone uses the theme. CUSTOM: you use your own picks."));
 			Formatter theme;
 			theme.custom = [number](float v) { return client::BSpadesThemeLabel(number(v)); };
 			l.AddSliderField(_Tr("BSpades", "Theme"), "cg_bsTheme", 1, last, 1, theme);
 			l.AddHelp(_Tr("BSpades",
-				"Only in THEME mode: characters and weapons of both teams use this profile."));
+				"Characters and weapons of both teams use this profile."));
 
-			// -- personalizado: por time, personagem e arma separados --
-			const auto addTeam = [&](const std::string& heading, int teamId,
-			                         const std::string& team) {
-				Formatter base;
-				base.custom = [number, teamId](float v) {
-					return client::BSpadesProfileLabel(teamId, number(v));
+			// -- personalizado: skins do jogador, por nome, em qualquer time --
+			const std::string themeDefault = _Tr("BSpades", "Theme default");
+			l.AddHeading(_Tr("BSpades", "Custom: weapons"));
+			const char* const classes[] = {"Rifle", "SMG", "Shotgun"};
+			for (int w = 0; w < 3; w++) {
+				Formatter gun;
+				gun.custom = [number, w, themeDefault](float v) {
+					const char* name = client::BSpadesGunName(w, number(v));
+					return name ? std::string(name) : themeDefault;
 				};
-				Formatter pick;
-				pick.custom = [number, teamId](float v) {
-					return number(v) == 0 ? std::string(_Tr("BSpades", "Team base"))
-					                      : client::BSpadesProfileLabel(teamId, number(v));
-				};
-
-				l.AddHeading(heading);
-				l.AddSliderField(_Tr("BSpades", "Team base"), "cg_bsBase" + team, 1, last, 1, base);
-				l.AddHelp(_Tr("BSpades",
-					"Only in CUSTOM mode: used by every choice of this team left on team base."));
-				for (const char* weapon : {"Rifle", "SMG", "Shotgun"}) {
-					const std::string name = _Tr("BSpades", weapon);
-					l.AddSliderField(name + ": " + _Tr("BSpades", "character"),
-						"cg_bsPickChar" + team + weapon, 0, last, 1, pick);
-					l.AddHelp(_Tr("BSpades", "Body worn by players of this team holding this weapon."));
-					l.AddSliderField(name + ": " + _Tr("BSpades", "weapon"),
-						"cg_bsPickGun" + team + weapon, 0, last, 1, pick);
-					l.AddHelp(_Tr("BSpades",
-						"Weapon model and sounds. An empty slot keeps the team's default."));
-				}
+				l.AddSliderField(_Tr("BSpades", classes[w]),
+				                 std::string("cg_bsGun") + classes[w], 0,
+				                 static_cast<float>(client::BSpadesGunCount(w)), 1, gun);
+			}
+			l.AddHeading(_Tr("BSpades", "Custom: characters"));
+			Formatter body;
+			body.custom = [number, themeDefault](float v) {
+				const char* name = client::BSpadesCharacterName(number(v));
+				return name ? std::string(name) : themeDefault;
 			};
-			addTeam(_Tr("BSpades", "Custom: TEAM A"), 0, "A");
-			addTeam(_Tr("BSpades", "Custom: TEAM B"), 1, "B");
+			for (const char* weapon : classes) {
+				l.AddSliderField(_Tr("BSpades", weapon),
+				                 std::string("cg_bsChar") + weapon, 0,
+				                 static_cast<float>(client::BSpadesCharacterCount()), 1, body);
+			}
+			l.AddHelp(_Tr("BSpades", "Only in CUSTOM mode. The character depends on the weapon held."));
 
 			l.AddHeading("Sangue e props");
 			l.AddToggleField("Poças de sangue dinâmicas", "cg_bsPoolFlow");

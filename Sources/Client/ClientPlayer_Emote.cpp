@@ -148,7 +148,7 @@ namespace spades {
 
 			// tronco
 			{
-				const std::string path = TeamModelFile(modelPath, "Torso.kv6", team);
+				const std::string path = TeamModelFile(modelPath, "Torso.kv6", team, player.IsLocalPlayer());
 				auto model = renderer.RegisterModel(path.c_str());
 				param.matrix = torso * scaler;
 				gore::RenderWounded(renderer, *model, param, path, marks, 1 << Wound::Torso,
@@ -157,7 +157,7 @@ namespace spades {
 
 			// cabeça (a própria não é desenhada em primeira pessoa)
 			if (!firstPerson) {
-				const std::string path = TeamModelFile(modelPath, "Head.kv6", team);
+				const std::string path = TeamModelFile(modelPath, "Head.kv6", team, player.IsLocalPlayer());
 				const std::string closed = BlinkHeadPath(path);
 				const bool wink = emote->id == emotes::Flirt && t > 0.85F && t < 1.6F;
 				if (wink && !closed.empty()) {
@@ -177,7 +177,7 @@ namespace spades {
 			// braços e pernas, em duas partes cada
 			const auto segment = [&](const std::string& file, bool lower, const emotes::V& from,
 			                         const emotes::V& to, bool arm) {
-				const std::string path = TeamModelFile(modelPath, file, team);
+				const std::string path = TeamModelFile(modelPath, file, team, player.IsLocalPlayer());
 				auto model = cached(path + (lower ? "|lo" : "|hi"), [&] {
 					return MakeHalf(renderer, *LoadVoxels(path), lower);
 				});

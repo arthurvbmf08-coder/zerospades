@@ -35,11 +35,9 @@ namespace spades {
 			return teamId * kBSpadesProfiles + (number - 1);
 		}
 
-		// Número (1..10) a usar. No modo tema vale o tema para tudo; no modo
-		// personalizado, a escolha específica vence a base do time (0 = base).
-		inline int BSpadesResolveProfile(bool custom, int theme, int base, int specific) {
-			const int choice = custom ? (specific != 0 ? specific : base) : theme;
-			return (choice >= 1 && choice <= kBSpadesProfiles) ? choice : 1;
+		// Número (1..10) do tema; fora da faixa vale o P1.
+		inline int BSpadesThemeNumber(int theme) {
+			return (theme >= 1 && theme <= kBSpadesProfiles) ? theme : 1;
 		}
 	} // namespace client
 } // namespace spades
